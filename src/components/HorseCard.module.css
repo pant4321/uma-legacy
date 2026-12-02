@@ -40,6 +40,46 @@
   font-weight: 650;
 }
 
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.scoreBadge {
+  font-size: 0.7rem;
+  font-weight: 650;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid #427a5d;
+  background: #14271e;
+  color: #bfe8cf;
+}
+
+.affBadge {
+  font-size: 0.7rem;
+  font-weight: 650;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid #3a4a63;
+  background: #121a26;
+  color: #c2d0e4;
+}
+
+.affBest {
+  border-color: #d7964d;
+  background: #2b1e11;
+  color: #f6c278;
+}
+
+.affGood {
+  border-color: #4f85b8;
+  background: #132232;
+  color: #9fd0ff;
+}
+
 .subtitle {
   margin: 0.15rem 0 0;
   color: #8b96a6;

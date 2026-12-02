@@ -1,5 +1,6 @@
 import type { FilterPreset, FilterState, Veteran } from "../types";
-import { cloneFilter, normalizeFilter } from "./filter";
+import { cloneFilter, enrichVeteran, normalizeFilter } from "./filter";
+import { g1SaddleCount } from "./races";
 import { parseDump } from "./parseDump";
 
 const DB_NAME = "uma-legacy";
@@ -62,7 +63,13 @@ export async function clearRoster(): Promise<void> {
 export function reviveRoster(value: unknown): Veteran[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   if (value[0] && typeof value[0] === "object" && "cardId" in value[0] && "sparks" in value[0]) {
-    return value as Veteran[];
+    return (value as Veteran[]).map((v) =>
+      enrichVeteran({
+        ...v,
+        winSaddleIds: v.winSaddleIds ?? [],
+        g1WinCount: v.g1WinCount ?? (v.winSaddleIds ? g1SaddleCount(v.winSaddleIds) : v.winSaddleCount),
+      }),
+    );
   }
   try {
     return parseDump(value);

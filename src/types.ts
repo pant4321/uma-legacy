@@ -52,6 +52,7 @@ export type FamilyMember = {
   title: string;
   talentLevel: number;
   sparks: Spark[];
+  winSaddleIds?: number[];
 };
 
 export type Veteran = {
@@ -73,7 +74,10 @@ export type Veteran = {
   skills: Skill[];
   sparks: Spark[];
   family: FamilyMember[];
+  scenarioId?: number;
   winSaddleCount: number;
+  winSaddleIds?: number[];
+  g1WinCount?: number;
   createdAt: number;
   createdText: string;
   whiteCount: number;
@@ -100,7 +104,49 @@ export type NodeFilter = {
   groups: SparkGroup[];
 };
 
+export type PriorityMode = "optional" | "optionalMain" | "lineage";
+
+export type PriorityRule = {
+  id: string;
+  mode: PriorityMode;
+  type: SparkType;
+  kind: string;
+  minStars: number;
+  maxStars?: number;
+  priority: number;
+  weight?: number;
+  decay?: number;
+  base?: number;
+};
+
+export type AffinityContext = {
+  targetCharaId: number | null;
+  partnerVeteranId: number | null;
+  partnerCharaId: number | null;
+  excludeSameCharacter: boolean;
+  minAffinity: number;
+};
+
+export type ExtraFilterState = {
+  minG1Wins: number;
+  minWhiteCount: number;
+  minWhiteStars: number;
+  minBlueStars: number;
+  minPinkStars: number;
+  minRankScore: number;
+  scenarioIds: number[];
+  includeMainCharaIds: number[];
+  excludeMainCharaIds: number[];
+  includeParentCharaIds: number[];
+  excludeParentCharaIds: number[];
+  requiredWinSaddles: number[];
+};
+
+export type QueryMode = "visual" | "uql";
+
 export type SortKey =
+  | "priorityScore"
+  | "affinity"
   | "rankScore"
   | "newest"
   | "oldest"
@@ -117,6 +163,13 @@ export type FilterState = {
   query: string;
   tree: NodeFilter;
   main: NodeFilter;
+  gp1?: NodeFilter;
+  gp2?: NodeFilter;
+  priorities?: PriorityRule[];
+  affinity?: AffinityContext;
+  extras?: ExtraFilterState;
+  uql?: string;
+  mode?: QueryMode;
   sort: SortKey;
 };
 
@@ -149,6 +202,8 @@ export const FOCUS_LABELS: { id: SparkFocus; label: string; title: string }[] = 
 ];
 
 export const SORT_KEYS: SortKey[] = [
+  "priorityScore",
+  "affinity",
   "whiteCount",
   "whiteParentCount",
   "rankScore",

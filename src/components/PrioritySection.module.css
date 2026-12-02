@@ -1,0 +1,172 @@
+.box {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.85rem;
+  border: 1px solid #2b4a3c;
+  border-radius: 10px;
+  background: #101918;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.head h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #bfe8cf;
+}
+
+.sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  color: #8fa69b;
+}
+
+.sortBtn {
+  border: 1px solid #4d8a68;
+  border-radius: 8px;
+  background: #172a22;
+  color: #bfe8cf;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+
+.rows {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid #22382f;
+  border-radius: 8px;
+  background: #0c1413;
+}
+
+.modeSelect {
+  border: 1px solid #2c433a;
+  border-radius: 6px;
+  background: #131f1c;
+  color: #d7e5de;
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 0.32rem 0.45rem;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 13rem;
+  min-width: 11rem;
+}
+
+.search input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #2c433a;
+  border-radius: 6px;
+  background: #0b1111;
+  color: #eef3f0;
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.34rem 0.55rem;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 12rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  border: 1px solid #355447;
+  border-radius: 8px;
+  background: #101918;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.menu button {
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #dbe6df;
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  padding: 0.34rem 0.5rem;
+  cursor: pointer;
+}
+
+.menu button:hover {
+  background: #1e332c;
+}
+
+.miniField {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  color: #9bb3a7;
+}
+
+.miniField input {
+  width: 2.6rem;
+  border: 1px solid #2c433a;
+  border-radius: 6px;
+  background: #0b1111;
+  color: #eef3f0;
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.25rem 0.35rem;
+  text-align: center;
+}
+
+.removeBtn {
+  border: 1px solid #3c2c2c;
+  border-radius: 6px;
+  background: transparent;
+  color: #e49b9b;
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0.28rem 0.5rem;
+  cursor: pointer;
+}
+
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.addBtn {
+  border: 1px dashed #396250;
+  border-radius: 8px;
+  background: transparent;
+  color: #a9d5be;
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+  padding: 0.35rem 0.65rem;
+}
+
+.addBtn:hover {
+  border-color: #5ca180;
+  color: #e3f7ed;
+}

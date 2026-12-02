@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FilterPanel } from "./components/FilterPanel";
 import { HorseGrid } from "./components/HorseGrid";
 import { UploadPanel } from "./components/UploadPanel";
-import { applyFilter, emptyFilter, enrichVeterans } from "./lib/filter";
-import { matchedSparkKeys } from "./lib/inherit";
+import { emptyFilter, enrichVeterans, evaluateRoster } from "./lib/filter";
 import { ParseError, parseDumpText } from "./lib/parseDump";
 import { clearRoster, loadRoster, saveRoster } from "./lib/storage";
+import { registerWindowApi } from "./lib/windowApi";
 import type { FilterState, SparkFocus, Veteran } from "./types";
 import styles from "./App.module.css";
 
@@ -17,6 +17,20 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [sampleLoading, setSampleLoading] = useState(false);
+
+  const veteransRef = useRef<Veteran[] | null>(veterans);
+  const filterRef = useRef<FilterState>(filter);
+  veteransRef.current = veterans;
+  filterRef.current = filter;
+
+  useEffect(() => {
+    registerWindowApi({
+      getVeterans: () => veteransRef.current ?? [],
+      getFilter: () => filterRef.current,
+      setFilter: (next) => setFilter(next),
+      onAcceptVeterans: accept,
+    });
+  }, []);
 
   useEffect(() => {
     loadRoster()
@@ -62,12 +76,10 @@ export default function App() {
     }
   }
 
-  const filtered = useMemo(
-    () => (veterans ? applyFilter(veterans, filter) : []),
+  const evaluation = useMemo(
+    () => (veterans ? evaluateRoster(veterans, filter) : null),
     [veterans, filter],
   );
-
-  const matchedKeys = useMemo(() => matchedSparkKeys(filter), [filter]);
 
   if (!ready) {
     return <p className={styles.boot}>Loading saved roster…</p>;
@@ -84,6 +96,9 @@ export default function App() {
     );
   }
 
+  const rows = evaluation?.rows ?? [];
+  const matchedKeys = evaluation?.matchedKeys ?? new Set<string>();
+
   return (
     <div className={styles.shell}>
       <header className={styles.bar}>
@@ -98,6 +113,8 @@ export default function App() {
       {menuOpen ? (
         <FilterPanel
           filter={filter}
+          veterans={veterans}
+          uqlDiagnostic={evaluation?.uqlDiagnostic ?? null}
           onChange={setFilter}
           onClearRoster={() => {
             setVeterans(null);
@@ -107,8 +124,12 @@ export default function App() {
         />
       ) : null}
       <HorseGrid
-        veterans={filtered}
+        rows={rows}
+        allVeterans={veterans}
         total={veterans.length}
+        filter={filter}
+        effectiveTargetCharaId={evaluation?.effectiveTargetCharaId ?? null}
+        partner={evaluation?.partner ?? null}
         query={filter.query}
         sort={filter.sort}
         focus={focus}

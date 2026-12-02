@@ -32,15 +32,45 @@ function rateKey(type: SparkType): keyof typeof BASE_RATE | null {
   return null;
 }
 
-function slotChance(type: SparkType, stars: number): number {
+function slotChance(type: SparkType, stars: number, affinity = 0): number {
   const key = rateKey(type);
   if (!key || stars < 1) return 0;
-  return BASE_RATE[key][Math.max(0, Math.min(2, stars - 1))] / 100;
+  const base = BASE_RATE[key][Math.max(0, Math.min(2, stars - 1))] / 100;
+  const mult = 1 + Math.max(0, affinity) / 100;
+  return Math.min(1, base * mult);
 }
 
-export function inheritChance(type: SparkType, parentStars: number, gp1Stars: number, gp2Stars: number): number {
+export function inheritChance(
+  type: SparkType,
+  parentStars: number,
+  gp1Stars: number,
+  gp2Stars: number,
+  affinity = 0,
+): number {
   const fail =
-    (1 - slotChance(type, parentStars)) * (1 - slotChance(type, gp1Stars)) * (1 - slotChance(type, gp2Stars));
+    (1 - slotChance(type, parentStars, affinity)) *
+    (1 - slotChance(type, gp1Stars, affinity)) *
+    (1 - slotChance(type, gp2Stars, affinity));
+  return (1 - fail * fail) * 100;
+}
+
+export function pairInheritChance(
+  type: SparkType,
+  p1Stars: number,
+  p1Gp1Stars: number,
+  p1Gp2Stars: number,
+  p2Stars: number,
+  p2Gp1Stars: number,
+  p2Gp2Stars: number,
+  affinity = 0,
+): number {
+  const fail =
+    (1 - slotChance(type, p1Stars, affinity)) *
+    (1 - slotChance(type, p1Gp1Stars, affinity)) *
+    (1 - slotChance(type, p1Gp2Stars, affinity)) *
+    (1 - slotChance(type, p2Stars, affinity)) *
+    (1 - slotChance(type, p2Gp1Stars, affinity)) *
+    (1 - slotChance(type, p2Gp2Stars, affinity));
   return (1 - fail * fail) * 100;
 }
 
@@ -64,7 +94,7 @@ function bump(acc: Acc, slot: Spark["slot"], stars: number) {
   if (slot === "parent2") acc.gp2 = Math.max(acc.gp2, stars);
 }
 
-export function sparkChips(veteran: Veteran, focus: SparkFocus): SparkChip[] {
+export function sparkChips(veteran: Veteran, focus: SparkFocus, affinity = 0): SparkChip[] {
   const acc = new Map<string, Acc>();
   for (const spark of veteran.sparks) {
     if (!TREE_SLOTS.includes(spark.slot)) continue;
@@ -90,7 +120,7 @@ export function sparkChips(veteran: Veteran, focus: SparkFocus): SparkChip[] {
       type: row.type,
       totalStars: total,
       parentStars: row.self,
-      inheritPct: inheritChance(row.type, row.self, row.gp1, row.gp2),
+      inheritPct: inheritChance(row.type, row.self, row.gp1, row.gp2, affinity),
     });
   }
 
@@ -149,15 +179,25 @@ import { ANY_FACTOR } from "./sparks";
 export function matchedSparkKeys(filter: {
   tree: { groups: { sparks: { type: number; kind: string }[] }[] };
   main: { groups: { sparks: { type: number; kind: string }[] }[] };
+  gp1?: { groups: { sparks: { type: number; kind: string }[] }[] };
+  gp2?: { groups: { sparks: { type: number; kind: string }[] }[] };
+  priorities?: { kind: string }[];
 }): Set<string> {
   const keys = new Set<string>();
-  for (const node of [filter.tree, filter.main]) {
+  for (const node of [filter.tree, filter.main, filter.gp1, filter.gp2]) {
+    if (!node) continue;
     for (const group of node.groups) {
       for (const rule of group.sparks) {
         if (!rule.kind || rule.kind === ANY_FACTOR) continue;
         keys.add(`${rule.type}:${rule.kind}`);
       }
     }
+  }
+  for (const rule of filter.priorities ?? []) {
+    if (!rule.kind) continue;
+    keys.add(`4:${rule.kind}`);
+    keys.add(`5:${rule.kind}`);
+    keys.add(`6:${rule.kind}`);
   }
   return keys;
 }

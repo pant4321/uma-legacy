@@ -35,7 +35,38 @@
 .focusRow {
   display: grid;
   gap: 0.35rem;
+}
+
+.toolbarRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.4rem;
+  align-items: end;
   margin-bottom: 0.75rem;
+}
+
+.viewTabs {
+  display: inline-flex;
+  border: 1px solid #2c3646;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0d1219;
+}
+
+.viewTabs button {
+  border: 0;
+  background: transparent;
+  color: #9aa6b5;
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+
+.viewOn {
+  background: #22354f !important;
+  color: #e4efff !important;
+  font-weight: 600;
 }
 
 .focusLabel {

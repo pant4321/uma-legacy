@@ -1,5 +1,6 @@
 import type { Aptitudes, FamilyMember, Skill, Veteran } from "../types";
 import { characterName, displayName, skillName } from "./names";
+import { g1SaddleCount } from "./races";
 import { charaIdFromCard, decodeFactorList, positionToSlot } from "./sparks";
 import { enrichVeteran } from "./filter";
 
@@ -50,6 +51,15 @@ function skillsFrom(raw: Record<string, unknown>): Skill[] {
   return skills;
 }
 
+function numberArray(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const out: number[] = [];
+  for (const item of value) {
+    if (typeof item === "number" && Number.isFinite(item)) out.push(item);
+  }
+  return out;
+}
+
 function familyFrom(raw: Record<string, unknown>): FamilyMember[] {
   const list = Array.isArray(raw.succession_chara_array) ? raw.succession_chara_array : [];
   const family: FamilyMember[] = [];
@@ -61,6 +71,7 @@ function familyFrom(raw: Record<string, unknown>): FamilyMember[] {
     const slot = positionToSlot(rec.position_id);
     const charaId = charaIdFromCard(cardId);
     const { name, title } = displayName(cardId);
+    const winSaddleIds = numberArray(rec.win_saddle_id_array);
     family.push({
       slot,
       cardId,
@@ -69,6 +80,7 @@ function familyFrom(raw: Record<string, unknown>): FamilyMember[] {
       title,
       talentLevel: num(rec.talent_level, 1),
       sparks: decodeFactorList(rec.factor_info_array, rec.factor_id_array, slot),
+      winSaddleIds,
     });
   }
   const order: FamilyMember["slot"][] = [
@@ -105,7 +117,9 @@ export function veteranFromRaw(raw: unknown, index: number): Veteran | null {
   const family = familyFrom(rec);
   const sparks = [...selfSparks, ...family.flatMap((member) => member.sparks)];
   const created = parseCreated(rec.create_time ?? rec.register_time);
-  const saddles = Array.isArray(rec.win_saddle_id_array) ? rec.win_saddle_id_array.length : 0;
+  const winSaddleIds = numberArray(rec.win_saddle_id_array);
+  const saddles = winSaddleIds.length;
+  const g1Wins = g1SaddleCount(winSaddleIds);
 
   return enrichVeteran({
     id: num(rec.trained_chara_id, index + 1),
@@ -126,7 +140,10 @@ export function veteranFromRaw(raw: unknown, index: number): Veteran | null {
     skills: skillsFrom(rec),
     sparks,
     family,
+    scenarioId: num(rec.scenario_id) || undefined,
     winSaddleCount: saddles,
+    winSaddleIds,
+    g1WinCount: g1Wins,
     createdAt: created.createdAt,
     createdText: created.createdText,
     whiteCount: 0,

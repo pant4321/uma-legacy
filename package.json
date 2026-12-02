@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/sync-pages.mjs",
     "preview": "vite preview",
+    "query": "node scripts/query.mjs",
     "test": "vitest run"
   },
   "dependencies": {
