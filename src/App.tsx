@@ -1,60 +1,133 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FilterPanel } from "./components/FilterPanel";
 import { HorseGrid } from "./components/HorseGrid";
 import { UploadPanel } from "./components/UploadPanel";
 import { emptyFilter, enrichVeterans, evaluateRoster } from "./lib/filter";
-import { ParseError, parseDumpText } from "./lib/parseDump";
+import { ParseError } from "./lib/parseDump";
+import { parseRosterText } from "./lib/queryApi";
 import { clearRoster, loadRoster, saveRoster } from "./lib/storage";
+import {
+  buildFilterFromUrlParams,
+  clearSavedDataUrl,
+  loadSavedDataUrl,
+  parseAppUrlParams,
+  sanitizeRemoteDataUrl,
+  saveDataUrl,
+} from "./lib/urlParams";
 import { registerWindowApi } from "./lib/windowApi";
 import type { FilterState, SparkFocus, Veteran } from "./types";
 import styles from "./App.module.css";
 
 export default function App() {
+  const initialUrlParams = useMemo(() => parseAppUrlParams(window.location.search), []);
   const [veterans, setVeterans] = useState<Veteran[] | null>(null);
-  const [filter, setFilter] = useState<FilterState>(emptyFilter);
+  const [filter, setFilter] = useState<FilterState>(() =>
+    buildFilterFromUrlParams(initialUrlParams, emptyFilter()),
+  );
   const [focus, setFocus] = useState<SparkFocus>("all");
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [sampleLoading, setSampleLoading] = useState(false);
+  const [syncUrl, setSyncUrl] = useState<string | null>(
+    () => initialUrlParams.dataUrl ?? loadSavedDataUrl(),
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const veteransRef = useRef<Veteran[] | null>(veterans);
   const filterRef = useRef<FilterState>(filter);
   veteransRef.current = veterans;
   filterRef.current = filter;
 
+  const accept = useCallback((next: Veteran[], opts?: { preserveFilter?: boolean }) => {
+    const enriched = enrichVeterans(next);
+    setVeterans(enriched);
+    setError(null);
+    if (!opts?.preserveFilter) {
+      setFilter(emptyFilter());
+    }
+    void saveRoster(enriched);
+  }, []);
+
   useEffect(() => {
     registerWindowApi({
       getVeterans: () => veteransRef.current ?? [],
       getFilter: () => filterRef.current,
       setFilter: (next) => setFilter(next),
-      onAcceptVeterans: accept,
+      onAcceptVeterans: (next) => accept(next),
     });
-  }, []);
+  }, [accept]);
+
+  const fetchRemoteRoster = useCallback(
+    async (rawUrl: string, preserveFilter: boolean): Promise<boolean> => {
+      const safeUrl = sanitizeRemoteDataUrl(rawUrl);
+      if (!safeUrl) {
+        setError("Enter a valid http:// or https:// URL.");
+        return false;
+      }
+      setSyncing(true);
+      setSyncNotice(null);
+      try {
+        const response = await fetch(safeUrl, { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`Could not load remote roster (${response.status}).`);
+        }
+        const parsed = parseRosterText(await response.text());
+        saveDataUrl(safeUrl);
+        setSyncUrl(safeUrl);
+        accept(parsed, { preserveFilter });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not sync remote roster.";
+        setSyncNotice(msg);
+        if (!veteransRef.current) setError(msg);
+        return false;
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [accept],
+  );
 
   useEffect(() => {
-    loadRoster()
-      .then((stored) => {
-        if (stored && stored.length > 0) {
+    let cancelled = false;
+    const remoteUrl = initialUrlParams.dataUrl ?? loadSavedDataUrl();
+    if (initialUrlParams.dataUrl) {
+      saveDataUrl(initialUrlParams.dataUrl);
+    }
+
+    async function boot() {
+      let hasCached = false;
+      try {
+        const stored = await loadRoster();
+        if (!cancelled && stored && stored.length > 0) {
           const enriched = enrichVeterans(stored);
           setVeterans(enriched);
           void saveRoster(enriched);
+          hasCached = true;
         }
-      })
-      .finally(() => setReady(true));
-  }, []);
+      } finally {
+        if (!cancelled && (!remoteUrl || hasCached)) {
+          setReady(true);
+        }
+      }
 
-  function accept(next: Veteran[]) {
-    const enriched = enrichVeterans(next);
-    setVeterans(enriched);
-    setError(null);
-    setFilter(emptyFilter());
-    void saveRoster(enriched);
-  }
+      if (!cancelled && remoteUrl) {
+        await fetchRemoteRoster(remoteUrl, true);
+        if (!cancelled) setReady(true);
+      }
+    }
+
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchRemoteRoster, initialUrlParams.dataUrl]);
 
   function loadText(text: string) {
     try {
-      accept(parseDumpText(text));
+      accept(parseRosterText(text));
     } catch (err) {
       setError(err instanceof ParseError ? err.message : "Could not read that dump.");
     }
@@ -82,7 +155,7 @@ export default function App() {
   );
 
   if (!ready) {
-    return <p className={styles.boot}>Loading saved roster…</p>;
+    return <p className={styles.boot}>{syncUrl ? "Loading synced roster…" : "Loading saved roster…"}</p>;
   }
 
   if (!veterans) {
@@ -90,8 +163,11 @@ export default function App() {
       <UploadPanel
         error={error}
         sampleLoading={sampleLoading}
+        syncLoading={syncing}
+        initialSyncUrl={syncUrl ?? ""}
         onText={loadText}
         onLoadSample={() => void loadSample()}
+        onLoadUrl={(url) => void fetchRemoteRoster(url, true)}
       />
     );
   }
@@ -105,10 +181,24 @@ export default function App() {
         <div>
           <p className={styles.kicker}>Uma Legacy</p>
           <strong>{veterans.length} loaded</strong>
+          {syncNotice ? <span className={styles.syncWarn}> · {syncNotice}</span> : null}
         </div>
-        <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
-          {menuOpen ? "Hide filters" : "Show filters"}
-        </button>
+        <div className={styles.barActions}>
+          {syncUrl ? (
+            <button
+              type="button"
+              className={styles.menuBtn}
+              onClick={() => void fetchRemoteRoster(syncUrl, true)}
+              disabled={syncing}
+              title={syncUrl}
+            >
+              {syncing ? "Syncing…" : "Sync"}
+            </button>
+          ) : null}
+          <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
+            {menuOpen ? "Hide filters" : "Show filters"}
+          </button>
+        </div>
       </header>
       {menuOpen ? (
         <FilterPanel
@@ -119,6 +209,9 @@ export default function App() {
           onClearRoster={() => {
             setVeterans(null);
             setFilter(emptyFilter());
+            setSyncUrl(null);
+            setSyncNotice(null);
+            clearSavedDataUrl();
             void clearRoster();
           }}
         />

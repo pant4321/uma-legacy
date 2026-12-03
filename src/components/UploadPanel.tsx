@@ -4,12 +4,24 @@ import styles from "./UploadPanel.module.css";
 type Props = {
   error: string | null;
   sampleLoading?: boolean;
+  syncLoading?: boolean;
+  initialSyncUrl?: string;
   onText: (text: string) => void;
   onLoadSample: () => void;
+  onLoadUrl: (url: string) => void;
 };
 
-export function UploadPanel({ error, sampleLoading = false, onText, onLoadSample }: Props) {
+export function UploadPanel({
+  error,
+  sampleLoading = false,
+  syncLoading = false,
+  initialSyncUrl = "",
+  onText,
+  onLoadSample,
+  onLoadUrl,
+}: Props) {
   const [paste, setPaste] = useState("");
+  const [syncUrl, setSyncUrl] = useState(initialSyncUrl);
   const [dragging, setDragging] = useState(false);
 
   function readFile(file: File) {
@@ -25,8 +37,8 @@ export function UploadPanel({ error, sampleLoading = false, onText, onLoadSample
         <h1>Search your veterans</h1>
         <p className={styles.lede}>
           Upload a dump from{" "}
-          <a href="https://github.com/xancia/UmaExtractor">UmaExtractor</a>. See
-          instructions and download in their repo.
+          <a href="https://werseter.github.io/umadump/#top">umadump</a>. See
+          instructions and download on their page.
         </p>
       </header>
 
@@ -55,6 +67,27 @@ export function UploadPanel({ error, sampleLoading = false, onText, onLoadSample
         />
         <strong>Drop data.json here</strong>
         <span>or click to choose a file</span>
+      </label>
+
+      <label className={styles.pasteLabel}>
+        Or sync from URL
+        <div className={styles.urlRow}>
+          <input
+            type="url"
+            className={styles.urlInput}
+            value={syncUrl}
+            onChange={(event) => setSyncUrl(event.target.value)}
+            placeholder="https://your-worker.workers.dev/veterans"
+          />
+          <button
+            type="button"
+            className={styles.ghost}
+            onClick={() => onLoadUrl(syncUrl)}
+            disabled={syncLoading || !syncUrl.trim()}
+          >
+            {syncLoading ? "Loading…" : "Load URL"}
+          </button>
+        </div>
       </label>
 
       <label className={styles.pasteLabel}>

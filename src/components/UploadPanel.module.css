@@ -115,3 +115,20 @@
   margin-top: 1rem;
   color: #f0a3a3;
 }
+
+.urlRow {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.urlInput {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #2c3646;
+  border-radius: 8px;
+  background: #10151d;
+  color: #e8edf4;
+  font: inherit;
+  font-size: 0.85rem;
+}

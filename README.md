@@ -1,8 +1,8 @@
 # Uma Legacy
 
-Search your own Uma Musume veterans in the browser. Export a `data.json` dump with [UmaExtractor](https://github.com/xancia/UmaExtractor), then drop it on this page.
+Search your own Uma Musume veterans in the browser. Export a `data.json` dump with [umadump](https://werseter.github.io/umadump/#top), then drop it on this page.
 
-UmaExtractor needs to run while the game is on **Enhance → List** (Veteran List). The dump stays in this browser (IndexedDB). Nothing is uploaded to a server.
+umadump exports your Veteran List as JSON. The dump stays in this browser (IndexedDB) unless you connect a remote sync URL.
 
 ## What it does
 

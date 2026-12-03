@@ -34,3 +34,19 @@
   font: inherit;
   cursor: pointer;
 }
+
+.menuBtn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.barActions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.syncWarn {
+  color: #f0a3a3;
+  font-size: 0.85rem;
+}
