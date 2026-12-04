@@ -304,12 +304,26 @@ export function CloudAccountBar({ apiOrigin, veterans }: Props) {
 
               {profile.roster ? (
                 <div className={styles.linksBox}>
-                  <a href={profile.uiUrl} target="_blank" rel="noreferrer">
-                    Open Legacy Share Link
-                  </a>
-                  <a href={profile.ttUiUrl} target="_blank" rel="noreferrer">
-                    Open Team Trials Share Link
-                  </a>
+                  <span className={styles.shareLabel}>Share handle URL (`/u/{profile.user.handle}`)</span>
+                  <div className={styles.handleRow}>
+                    <a href={profile.uiUrl} target="_blank" rel="noreferrer">
+                      Legacy Link
+                    </a>
+                    <span>·</span>
+                    <a href={profile.ttUiUrl} target="_blank" rel="noreferrer">
+                      Team Trials Link
+                    </a>
+                    <button
+                      type="button"
+                      className={styles.linkBtn}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(profile.uiUrl);
+                        setNotice("Copied share link!");
+                      }}
+                    >
+                      Copy
+                    </button>
+                  </div>
                 </div>
               ) : null}
 

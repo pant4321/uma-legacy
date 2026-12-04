@@ -88,6 +88,11 @@
   font-size: 0.8rem;
 }
 
+.shareLabel {
+  color: #8fa3bd;
+  font-size: 0.74rem;
+}
+
 .linksBox a {
   color: #8bb4e8;
 }

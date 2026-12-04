@@ -106,9 +106,13 @@ describe("uma-legacy Oracle server", () => {
       const primaryData = (await primaryAuth.json()) as {
         user: { handle: string };
         roster: { count: number };
+        dataUrl: string;
+        uiUrl: string;
       };
       expect(primaryData.user.handle).toBe("pant");
       expect(primaryData.roster.count).toBe(2);
+      expect(primaryData.dataUrl).toBe("https://uma.draftedge.website/u/pant/veterans");
+      expect(primaryData.uiUrl).toContain("%2Fu%2Fpant%2Fveterans");
 
       // Second user signs in -> gets isolated handle & empty roster
       const friendAuth = await app.request("/auth/google", {

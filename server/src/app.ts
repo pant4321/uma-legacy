@@ -123,8 +123,7 @@ export function createServerApp(
   }
 
   function buildShareUrls(origin: string, handle: string) {
-    const isPrimary = handle === primaryHandle;
-    const base = isPrimary ? origin : `${origin}/u/${encodeURIComponent(handle)}`;
+    const base = `${origin}/u/${encodeURIComponent(handle)}`;
     const dataUrl = `${base}/veterans`;
     return {
       handle,
