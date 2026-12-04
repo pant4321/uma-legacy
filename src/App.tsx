@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FilterPanel } from "./components/FilterPanel";
 import { HorseGrid } from "./components/HorseGrid";
+import {
+  parseInitialTtParams,
+  TeamTrialsView,
+  type TtCalibrationStatus,
+  type TtUiConfig,
+} from "./components/TeamTrialsView";
 import { UploadPanel } from "./components/UploadPanel";
 import { emptyFilter, enrichVeterans, evaluateRoster } from "./lib/filter";
 import { ParseError } from "./lib/parseDump";
 import { parseRosterText } from "./lib/queryApi";
 import { clearRoster, loadRoster, saveRoster } from "./lib/storage";
+import { emptyCalibrationBundle, type CalibrationBundle } from "./lib/teamTrials";
 import {
   buildFilterFromUrlParams,
   clearSavedDataUrl,
@@ -18,9 +25,31 @@ import { registerWindowApi } from "./lib/windowApi";
 import type { FilterState, SparkFocus, Veteran } from "./types";
 import styles from "./App.module.css";
 
+type AppTab = "legacy" | "tt";
+
+function initialTabFromUrl(): AppTab {
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return tab === "tt" || tab === "team-trials" ? "tt" : "legacy";
+}
+
+function deriveCalibrationEndpoint(syncUrl: string | null): string | null {
+  if (!syncUrl) return null;
+  try {
+    return `${new URL(syncUrl).origin}/tt-calibration`;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const initialUrlParams = useMemo(() => parseAppUrlParams(window.location.search), []);
+  const [activeTab, setActiveTab] = useState<AppTab>(initialTabFromUrl);
   const [veterans, setVeterans] = useState<Veteran[] | null>(null);
+  const [calibration, setCalibration] = useState<CalibrationBundle>(() => emptyCalibrationBundle());
+  const [calStatus, setCalStatus] = useState<TtCalibrationStatus>("idle");
+  const [ttConfig, setTtConfig] = useState<TtUiConfig>(() =>
+    parseInitialTtParams(window.location.search),
+  );
   const [filter, setFilter] = useState<FilterState>(() =>
     buildFilterFromUrlParams(initialUrlParams, emptyFilter()),
   );
@@ -37,8 +66,10 @@ export default function App() {
 
   const veteransRef = useRef<Veteran[] | null>(veterans);
   const filterRef = useRef<FilterState>(filter);
+  const calibrationRef = useRef<CalibrationBundle>(calibration);
   veteransRef.current = veterans;
   filterRef.current = filter;
+  calibrationRef.current = calibration;
 
   const accept = useCallback((next: Veteran[], opts?: { preserveFilter?: boolean }) => {
     const enriched = enrichVeterans(next);
@@ -54,6 +85,7 @@ export default function App() {
     registerWindowApi({
       getVeterans: () => veteransRef.current ?? [],
       getFilter: () => filterRef.current,
+      getCalibration: () => calibrationRef.current,
       setFilter: (next) => setFilter(next),
       onAcceptVeterans: (next) => accept(next),
     });
@@ -89,6 +121,37 @@ export default function App() {
     },
     [accept],
   );
+
+  const calUrl = useMemo(() => deriveCalibrationEndpoint(syncUrl), [syncUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!calUrl) {
+      setCalStatus("fallback");
+      return;
+    }
+    setCalStatus("loading");
+    fetch(calUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json() as Promise<CalibrationBundle>;
+      })
+      .then((bundle) => {
+        if (!cancelled && bundle && bundle.skills) {
+          setCalibration(bundle);
+          setCalStatus(Object.keys(bundle.skills).length > 0 ? "ready" : "fallback");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCalibration(emptyCalibrationBundle());
+          setCalStatus("fallback");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [calUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,10 +241,32 @@ export default function App() {
   return (
     <div className={styles.shell}>
       <header className={styles.bar}>
-        <div>
-          <p className={styles.kicker}>Uma Legacy</p>
-          <strong>{veterans.length} loaded</strong>
-          {syncNotice ? <span className={styles.syncWarn}> · {syncNotice}</span> : null}
+        <div className={styles.brandRow}>
+          <div>
+            <p className={styles.kicker}>Uma Legacy</p>
+            <strong>{veterans.length} loaded</strong>
+            {syncNotice ? <span className={styles.syncWarn}> · {syncNotice}</span> : null}
+          </div>
+          <nav className={styles.navTabs} role="tablist" aria-label="Workspace view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "legacy"}
+              className={`${styles.navTab} ${activeTab === "legacy" ? styles.navTabOn : ""}`}
+              onClick={() => setActiveTab("legacy")}
+            >
+              Legacy Search
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "tt"}
+              className={`${styles.navTab} ${activeTab === "tt" ? styles.navTabOn : ""}`}
+              onClick={() => setActiveTab("tt")}
+            >
+              Team Trials
+            </button>
+          </nav>
         </div>
         <div className={styles.barActions}>
           {syncUrl ? (
@@ -195,42 +280,56 @@ export default function App() {
               {syncing ? "Syncing…" : "Sync"}
             </button>
           ) : null}
-          <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
-            {menuOpen ? "Hide filters" : "Show filters"}
-          </button>
+          {activeTab === "legacy" ? (
+            <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
+              {menuOpen ? "Hide filters" : "Show filters"}
+            </button>
+          ) : null}
         </div>
       </header>
-      {menuOpen ? (
-        <FilterPanel
-          filter={filter}
+      {activeTab === "tt" ? (
+        <TeamTrialsView
           veterans={veterans}
-          uqlDiagnostic={evaluation?.uqlDiagnostic ?? null}
-          onChange={setFilter}
-          onClearRoster={() => {
-            setVeterans(null);
-            setFilter(emptyFilter());
-            setSyncUrl(null);
-            setSyncNotice(null);
-            clearSavedDataUrl();
-            void clearRoster();
-          }}
+          calibration={calibration}
+          calStatus={calStatus}
+          config={ttConfig}
+          onConfigChange={setTtConfig}
         />
-      ) : null}
-      <HorseGrid
-        rows={rows}
-        allVeterans={veterans}
-        total={veterans.length}
-        filter={filter}
-        effectiveTargetCharaId={evaluation?.effectiveTargetCharaId ?? null}
-        partner={evaluation?.partner ?? null}
-        query={filter.query}
-        sort={filter.sort}
-        focus={focus}
-        matchedKeys={matchedKeys}
-        onQuery={(query) => setFilter({ ...filter, query })}
-        onSort={(sort) => setFilter({ ...filter, sort })}
-        onFocus={setFocus}
-      />
+      ) : (
+        <>
+          {menuOpen ? (
+            <FilterPanel
+              filter={filter}
+              veterans={veterans}
+              uqlDiagnostic={evaluation?.uqlDiagnostic ?? null}
+              onChange={setFilter}
+              onClearRoster={() => {
+                setVeterans(null);
+                setFilter(emptyFilter());
+                setSyncUrl(null);
+                setSyncNotice(null);
+                clearSavedDataUrl();
+                void clearRoster();
+              }}
+            />
+          ) : null}
+          <HorseGrid
+            rows={rows}
+            allVeterans={veterans}
+            total={veterans.length}
+            filter={filter}
+            effectiveTargetCharaId={evaluation?.effectiveTargetCharaId ?? null}
+            partner={evaluation?.partner ?? null}
+            query={filter.query}
+            sort={filter.sort}
+            focus={focus}
+            matchedKeys={matchedKeys}
+            onQuery={(query) => setFilter({ ...filter, query })}
+            onSort={(sort) => setFilter({ ...filter, sort })}
+            onFocus={setFocus}
+          />
+        </>
+      )}
     </div>
   );
 }

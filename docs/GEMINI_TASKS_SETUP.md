@@ -99,6 +99,10 @@ Base URL: `https://uma-legacy-api.YOUR_SUBDOMAIN.workers.dev`
   (Add `&format=text` for compact plain text, or read JSON directly.)
 - Best 2-parent pairs:
   `GET {BASE}/pairs?target=<TRAINEE>&uql=<OPTIONAL_UQL>&limit=10`
+- Optimize Team Trials 15-Uma roster:
+  `GET {BASE}/tt-team?mode=expected&statsWeight=balanced&supportBonus=25&oppMargin=5000&allowDupStyle=true&lock=...&exclude=...`
+- Score custom Team Trials lineup:
+  `POST {BASE}/tt-score` (or `GET {BASE}/tt-score?slots=sprint:123:front:ace,...`)
 
 ## UQL Quick Rules
 - Always include `target = <Character>` when evaluating affinity or building a direct parent.

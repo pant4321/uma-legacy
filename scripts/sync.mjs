@@ -547,9 +547,74 @@ function parseRosterText(text) {
   return parseRosterPayload(data);
 }
 
+// src/lib/teamTrials.ts
+var TT_TRACKS = ["sprint", "mile", "medium", "long", "dirt"];
+var TT_STYLES = ["front", "pace", "late", "end"];
+function buildCompactCalibrationBundle(rawCalibration, rawSkills) {
+  const skills = {};
+  if (rawCalibration?.skills) {
+    for (const [sid, entry] of Object.entries(rawCalibration.skills)) {
+      const contexts = {};
+      if (entry.contexts) {
+        for (const t of TT_TRACKS) {
+          const ctxT = entry.contexts[t];
+          if (!ctxT) continue;
+          const stylesObj = {};
+          for (const st of TT_STYLES) {
+            if (typeof ctxT[st]?.rate === "number") {
+              stylesObj[st] = { rate: Math.round(ctxT[st].rate * 1e4) / 1e4 };
+            }
+          }
+          contexts[t] = stylesObj;
+        }
+      }
+      skills[sid] = {
+        wisdomGated: entry.wisdomGated !== false,
+        contexts
+      };
+    }
+  }
+  const skillMeta = {};
+  if (Array.isArray(rawSkills)) {
+    for (const s of rawSkills) {
+      const sid = String(s.id);
+      const conditions = [];
+      let isRecovery = false;
+      let isStaticGreen = false;
+      for (const cg of s.condition_groups ?? []) {
+        const combined = [cg.precondition, cg.condition].filter(Boolean).join("&");
+        if (combined) conditions.push(combined);
+        for (const ef of cg.effects ?? []) {
+          if (ef.type === 9) isRecovery = true;
+        }
+        if (/weather==|season==|ground_condition==|time==|rotation==|track_id==|is_basis_distance/.test(
+          combined
+        )) {
+          isStaticGreen = true;
+        }
+      }
+      const iconId = typeof s.icon_id === "number" ? s.icon_id : typeof s.iconid === "number" ? s.iconid : void 0;
+      skillMeta[sid] = {
+        rarity: typeof s.rarity === "number" ? s.rarity : 1,
+        isRecovery,
+        conditions,
+        isStaticGreen,
+        ...iconId !== void 0 ? { iconId } : {}
+      };
+    }
+  }
+  return {
+    generatedAt: rawCalibration?.generatedAt ?? null,
+    skills,
+    skillMeta
+  };
+}
+
 // scripts/sync-cli.ts
 var ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 var STATE_PATH = path.join(ROOT, ".sync-state.json");
+var DEFAULT_CAL_URL = "https://raw.githubusercontent.com/daftuyda/UmaTools/main/public/assets/team-trials-calibration.json";
+var DEFAULT_SKILLS_URL = "https://raw.githubusercontent.com/daftuyda/UmaTools/main/public/assets/skills_all.json";
 function loadEnvLocal() {
   for (const name of [".env.local", ".env"]) {
     const filePath = path.join(ROOT, name);
@@ -569,11 +634,13 @@ function loadEnvLocal() {
   }
 }
 function parseArgs(argv) {
-  const out = { file: "", force: false };
+  const out = { file: "", force: false, calOnly: false, skipCal: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--file" && argv[i + 1]) out.file = argv[++i];
     else if (arg === "--force") out.force = true;
+    else if (arg === "--cal") out.calOnly = true;
+    else if (arg === "--no-cal") out.skipCal = true;
   }
   return out;
 }
@@ -596,6 +663,57 @@ function loadSyncState() {
     return {};
   }
 }
+async function fetchWithEtag(url, prevEtag, force = false) {
+  const headers = {};
+  if (!force && prevEtag) headers["If-None-Match"] = prevEtag;
+  const res = await fetch(url, { headers });
+  if (res.status === 304) {
+    return { status: "unchanged", etag: prevEtag };
+  }
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${url} (${res.status})`);
+  }
+  const etag = res.headers.get("etag") ?? void 0;
+  const data = await res.json();
+  return { status: "updated", etag, data };
+}
+async function syncCalibrationIfChanged(workerUrl, writeToken, state, force) {
+  const calUrl = process.env.UMA_TT_CALIBRATION_URL || DEFAULT_CAL_URL;
+  const skillsUrl = process.env.UMA_TT_SKILLS_URL || DEFAULT_SKILLS_URL;
+  const [calRes, skRes] = await Promise.all([
+    fetchWithEtag(calUrl, state.calEtag, force),
+    fetchWithEtag(skillsUrl, state.skillsEtag, force)
+  ]);
+  if (!force && calRes.status === "unchanged" && skRes.status === "unchanged") {
+    console.log("Calibration already up to date (304 Not Modified).");
+    return {};
+  }
+  const rawCal = calRes.status === "updated" ? calRes.data : (await fetchWithEtag(calUrl, void 0, true)).data;
+  const rawSkills = skRes.status === "updated" ? skRes.data : (await fetchWithEtag(skillsUrl, void 0, true)).data;
+  const bundle = buildCompactCalibrationBundle(rawCal, rawSkills);
+  const payload = JSON.stringify(bundle);
+  const putRes = await fetch(`${workerUrl}/tt-calibration`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${writeToken}`,
+      "Content-Type": "application/json"
+    },
+    body: payload
+  });
+  const putText = await putRes.text();
+  if (!putRes.ok) {
+    throw new Error(`Calibration upload failed (${putRes.status}): ${putText}`);
+  }
+  const sizeKb = Math.round(Buffer.byteLength(payload, "utf8") / 1024);
+  console.log(
+    `Uploaded TT calibration (${sizeKb} KB, ${Object.keys(bundle.skills).length} skills, ${Object.keys(bundle.skillMeta).length} meta)`
+  );
+  return {
+    calEtag: calRes.etag ?? state.calEtag,
+    skillsEtag: skRes.etag ?? state.skillsEtag,
+    calGeneratedAt: bundle.generatedAt
+  };
+}
 async function main() {
   loadEnvLocal();
   const args = parseArgs(process.argv.slice(2));
@@ -605,38 +723,51 @@ async function main() {
     console.error("Missing UMA_WORKER_URL or UMA_WRITE_TOKEN in .env.local.");
     process.exit(1);
   }
-  const targetFile = resolveDumpFile(args.file);
-  if (!existsSync(targetFile)) {
-    console.error(`Dump file not found: ${targetFile}`);
-    process.exit(1);
+  let state = loadSyncState();
+  if (!args.calOnly) {
+    const targetFile = resolveDumpFile(args.file);
+    if (!existsSync(targetFile)) {
+      console.error(`Dump file not found: ${targetFile}`);
+      process.exit(1);
+    }
+    const raw = await readFile(targetFile, "utf8");
+    const veterans = compactVeteransForSync(parseRosterText(raw));
+    const payload = JSON.stringify({ veterans });
+    const hash = createHash("sha256").update(payload).digest("hex");
+    if (!args.force && state.lastHash === hash) {
+      console.log(`Roster already up to date (${veterans.length} veterans). Use --force to re-upload.`);
+    } else {
+      const res = await fetch(`${workerUrl}/veterans`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${writeToken}`,
+          "Content-Type": "application/json"
+        },
+        body: payload
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`Upload failed (${res.status}): ${text}`);
+      }
+      state = {
+        ...state,
+        lastHash: hash,
+        file: targetFile,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const sizeKb = Math.round(Buffer.byteLength(payload, "utf8") / 1024);
+      console.log(`Uploaded ${veterans.length} veterans (${sizeKb} KB) from ${targetFile}`);
+    }
   }
-  const raw = await readFile(targetFile, "utf8");
-  const veterans = compactVeteransForSync(parseRosterText(raw));
-  const payload = JSON.stringify({ veterans });
-  const hash = createHash("sha256").update(payload).digest("hex");
-  const prev = loadSyncState();
-  if (!args.force && prev.lastHash === hash) {
-    console.log(`Already up to date (${veterans.length} veterans). Use --force to re-upload.`);
-    return;
+  if (!args.skipCal) {
+    try {
+      const calPatch = await syncCalibrationIfChanged(workerUrl, writeToken, state, args.force || args.calOnly);
+      state = { ...state, ...calPatch };
+    } catch (err) {
+      console.warn(`Calibration sync skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  const res = await fetch(`${workerUrl}/veterans`, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${writeToken}`,
-      "Content-Type": "application/json"
-    },
-    body: payload
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`Upload failed (${res.status}): ${text}`);
-  }
-  await writeFile(
-    STATE_PATH,
-    JSON.stringify({ lastHash: hash, file: targetFile, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)
-  );
-  const sizeKb = Math.round(Buffer.byteLength(payload, "utf8") / 1024);
-  console.log(`Uploaded ${veterans.length} veterans (${sizeKb} KB) from ${targetFile}`);
+  await writeFile(STATE_PATH, JSON.stringify(state, null, 2));
 }
 main().catch((err) => {
   console.error(err instanceof Error ? err.message : String(err));

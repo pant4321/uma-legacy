@@ -1,0 +1,406 @@
+.wrap {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 0.9rem;
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+}
+
+.controlGroup,
+.inputGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.checkGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8fa3bd;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid #2e3d54;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.segBtn {
+  border: 0;
+  background: transparent;
+  color: #b5c2d3;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.segOn {
+  background: #223552;
+  color: #f0f6ff;
+  font-weight: 600;
+}
+
+.numInput,
+.selectInput {
+  background: #0c1016;
+  border: 1px solid #2e3d54;
+  border-radius: 6px;
+  color: #e8edf4;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.84rem;
+}
+
+.numInput {
+  width: 4.2rem;
+}
+
+.resetBtn {
+  border: 1px solid #59442b;
+  background: #291f14;
+  color: #f7c986;
+  border-radius: 6px;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.calBadge {
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: #8fa3bd;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.65rem;
+}
+
+.kpi {
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.kpiLabel {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8fa3bd;
+}
+
+.kpiVal {
+  font-size: 1.15rem;
+  color: #f0f6ff;
+}
+
+.kpiVal small {
+  font-size: 0.78rem;
+  color: #9aa6b5;
+  font-weight: 400;
+}
+
+.kpiWarn {
+  color: #f6c478;
+}
+
+.unknownBanner {
+  padding: 0.6rem 0.85rem;
+  background: #231c12;
+  border: 1px solid #5b4321;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  color: #f2cf96;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(220px, 1fr));
+  gap: 0.75rem;
+  overflow-x: auto;
+}
+
+@media (max-width: 1220px) {
+  .board {
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  }
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.colHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.45rem 0.65rem;
+  background: #17202e;
+  border: 1px solid #29384e;
+  border-radius: 8px;
+  font-size: 0.84rem;
+}
+
+.colHeader span {
+  font-size: 0.74rem;
+  color: #9bb0ca;
+}
+
+.colCards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.emptyCol {
+  color: #8fa3bd;
+  font-size: 0.82rem;
+  padding: 0.75rem;
+  background: #121821;
+  border-radius: 8px;
+  margin: 0;
+}
+
+.card {
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+  padding: 0.65rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.aceCard {
+  border-color: #4c6fa8;
+  box-shadow: inset 0 2px 0 #5b8fe0;
+}
+
+.cardTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.rating {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.aceBadge,
+.lockBadge,
+.warnBadge,
+.estBadge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+
+.aceBadge {
+  background: #1e3a66;
+  color: #9ec5ff;
+}
+
+.lockBadge {
+  background: #24362a;
+  color: #93dfb0;
+}
+
+.warnBadge {
+  background: #3d2124;
+  color: #f5a3a8;
+}
+
+.estBadge {
+  background: #3d2d14;
+  color: #f7c97e;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.nameCol {
+  min-width: 0;
+}
+
+.name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title {
+  font-size: 0.74rem;
+  color: #8fa3bd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+}
+
+.stylePill {
+  background: #1d2838;
+  border: 1px solid #30415c;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  color: #d6e4f7;
+  font-weight: 600;
+}
+
+.aptText {
+  color: #9bb0ca;
+}
+
+.goldPill {
+  background: #352b13;
+  border: 1px solid #6b5420;
+  color: #f6d57a;
+  padding: 0.08rem 0.35rem;
+  border-radius: 5px;
+  font-weight: 700;
+}
+
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.2rem 0.4rem;
+  font-size: 0.76rem;
+  color: #b7c5d6;
+  font-variant-numeric: tabular-nums;
+}
+
+.staLow {
+  color: #f5a3a8;
+}
+
+.evRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: #9bb0ca;
+  padding-top: 0.25rem;
+  border-top: 1px solid #1e2838;
+}
+
+.evRow strong {
+  color: #e8edf4;
+}
+
+.cardActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.skillsBtn {
+  border: 1px solid #2e3d54;
+  background: transparent;
+  color: #b5c6dc;
+  border-radius: 6px;
+  padding: 0.22rem 0.45rem;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.swapSelect {
+  max-width: 115px;
+  background: #0c1016;
+  border: 1px solid #2e3d54;
+  color: #b5c6dc;
+  border-radius: 6px;
+  padding: 0.2rem 0.3rem;
+  font-size: 0.72rem;
+}
+
+.skillList {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid #1e2838;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.73rem;
+}
+
+.skillItem {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  color: #d6e1ee;
+}
+
+.skillDead {
+  color: #7c8999;
+  text-decoration: line-through;
+}
+
+.skillEst {
+  color: #f5cc86;
+}
+
+.skillName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skillMeta {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: #9bb0ca;
+}

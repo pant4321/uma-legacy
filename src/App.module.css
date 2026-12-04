@@ -11,10 +11,40 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
   padding: 0.75rem 1rem;
   border-bottom: 1px solid #243044;
   background: #121821;
+}
+
+.brandRow {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.navTabs {
+  display: inline-flex;
+  border: 1px solid #2e3d54;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.navTab {
+  border: 0;
+  background: transparent;
+  color: #9bb0ca;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.navTabOn {
+  background: #223552;
+  color: #f0f6ff;
+  font-weight: 600;
 }
 
 .kicker {

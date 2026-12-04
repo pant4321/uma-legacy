@@ -2,6 +2,16 @@ import type { FilterState, Veteran } from "../types";
 import { emptyFilter, evaluateRoster } from "./filter";
 import { findBestPairs, type FindPairsOptions } from "./pairs";
 import { parseDumpText } from "./parseDump";
+import {
+  emptyCalibrationBundle,
+  optimizeTeamTrials,
+  scoreCustomTeamTrials,
+  type CalibrationBundle,
+  type CustomSlotInput,
+  type TtOptimizeOptions,
+  type TtTeamResult,
+  type TtTrack,
+} from "./teamTrials";
 import { compileUql, resolveCharacterId } from "./uql";
 
 export type UmaLegacyWindowApi = {
@@ -28,6 +38,15 @@ export type UmaLegacyWindowApi = {
     target: string | number,
     opts?: Omit<FindPairsOptions, "targetCharaId" | "veterans"> & { uql?: string },
   ) => ReturnType<typeof findBestPairs>;
+  optimizeTeamTrials: (
+    opts?: TtOptimizeOptions & { calibration?: CalibrationBundle },
+  ) => TtTeamResult;
+  scoreTeamTrials: (
+    slots: Partial<Record<TtTrack, CustomSlotInput[]>>,
+    opts?: Omit<TtOptimizeOptions, "locks" | "excludeVeteranIds" | "allowDupStyle"> & {
+      calibration?: CalibrationBundle;
+    },
+  ) => TtTeamResult;
   loadDump: (jsonOrRaw: string | unknown) => number;
 };
 
@@ -40,6 +59,7 @@ declare global {
 export function registerWindowApi(handlers: {
   getVeterans: () => Veteran[];
   getFilter: () => FilterState;
+  getCalibration?: () => CalibrationBundle;
   setFilter: (next: FilterState) => void;
   onAcceptVeterans: (next: Veteran[]) => void;
 }) {
@@ -95,6 +115,16 @@ export function registerWindowApi(handlers: {
         limit: opts?.limit,
         priorities: opts?.priorities,
       });
+    },
+    optimizeTeamTrials: (opts) => {
+      const { calibration, ...rest } = opts ?? {};
+      const activeCal = calibration ?? handlers.getCalibration?.() ?? emptyCalibrationBundle();
+      return optimizeTeamTrials(handlers.getVeterans(), activeCal, rest);
+    },
+    scoreTeamTrials: (slots, opts) => {
+      const { calibration, ...rest } = opts ?? {};
+      const activeCal = calibration ?? handlers.getCalibration?.() ?? emptyCalibrationBundle();
+      return scoreCustomTeamTrials(handlers.getVeterans(), activeCal, slots, rest);
     },
     loadDump: (jsonOrRaw) => {
       const text = typeof jsonOrRaw === "string" ? jsonOrRaw : JSON.stringify(jsonOrRaw);
