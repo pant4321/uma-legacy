@@ -269,4 +269,80 @@ describe("teamTrials scoring and optimizer", () => {
     expect(custom.avgRating).toBe(Math.round(custom.totalRating / 4));
     expect(custom.warnings.some((w) => w.includes("Duplicate base character"))).toBe(true);
   });
+
+  it("models inherited 910071 and own 110071 564 Escapades gold-skill rescue probabilities", () => {
+    const bundle = buildCompactCalibrationBundle(
+      {
+        generatedAt: "2026-10-24T00:00:00Z",
+        skills: {
+          "200331": { wisdomGated: true, contexts: { medium: { pace: { rate: 0.9 } } } },
+          "200531": { wisdomGated: true, contexts: { medium: { pace: { rate: 0 } } } }, // front-only dead gold
+          "200431": { wisdomGated: true, contexts: { medium: { pace: { rate: 1 } } } }, // Concentration (gate start)
+        },
+      },
+      [
+        { id: 200331, rarity: 2, icon_id: 20012, condition_groups: [{ condition: "corner!=0" }] },
+        { id: 200531, rarity: 2, icon_id: 20042, condition_groups: [{ condition: "running_style==1" }] },
+        { id: 200431, rarity: 2, icon_id: 20062, condition_groups: [{ condition: "always==1" }] },
+      ],
+    );
+
+    const wit = 900; // witEff = 1 - 90/900 = 0.9
+    // 1) No eligible gold skills -> only 500 * 0.9 = 450 (Concentration is excluded)
+    const noGold = makeVet({
+      wit,
+      skills: [
+        { id: 100011, name: "Unique Test", level: 3 },
+        { id: 200431, name: "Concentration", level: 1 },
+        { id: 910071, name: "564 Escapades", level: 1 },
+      ],
+    });
+    const evNoGold = evaluateRunnerForSlot(noGold, "medium", "pace", bundle)!;
+    expect(evNoGold.skills.find((s) => s.id === 910071)!.expectedPoints).toBeCloseTo(450, 2);
+
+    // 2) Active gold (0.9 * 0.9 = 0.81) -> miss chance 0.19 => 450 + 1200 * 0.9 * 0.19 = 655.2
+    const activeGold = makeVet({
+      wit,
+      skills: [
+        { id: 100011, name: "Unique Test", level: 3 },
+        { id: 200331, name: "Professor of Curvature", level: 1 },
+        { id: 910071, name: "564 Escapades", level: 1 },
+      ],
+    });
+    const evActiveGold = evaluateRunnerForSlot(activeGold, "medium", "pace", bundle)!;
+    expect(evActiveGold.skills.find((s) => s.id === 910071)!.expectedPoints).toBeCloseTo(
+      450 + 1200 * 0.9 * (1 - 0.81),
+      2,
+    );
+
+    // 3) Guaranteed-unused dead gold (Taking the Lead on Pace) -> 100% rescue => 450 + 1080 = 1530
+    const deadGold = makeVet({
+      wit,
+      skills: [
+        { id: 100011, name: "Unique Test", level: 3 },
+        { id: 200331, name: "Professor of Curvature", level: 1 },
+        { id: 200531, name: "Taking the Lead", level: 1 },
+        { id: 910071, name: "564 Escapades", level: 1 },
+      ],
+    });
+    const evDeadGold = evaluateRunnerForSlot(deadGold, "medium", "pace", bundle)!;
+    expect(evDeadGold.skills.find((s) => s.id === 910071)!.expectedPoints).toBeCloseTo(1530, 2);
+
+    // 4) Own Summer Gold Ship (110071) scales up to 2 unused golds dynamically
+    const golshi = makeVet({
+      cardId: 100702,
+      wit,
+      skills: [
+        { id: 110071, name: "564 Escapades", level: 4 },
+        { id: 200531, name: "Taking the Lead", level: 1 },
+        { id: 200331, name: "Professor of Curvature", level: 1 },
+      ],
+    });
+    const evGolshi = evaluateRunnerForSlot(golshi, "medium", "pace", bundle)!;
+    // base unique (1900 + 500) * 0.9 = 2160; expected rescues across {0, 0.81} = 1*0.81 + 2*0.19 = 1.19
+    expect(evGolshi.skills.find((s) => s.id === 110071)!.expectedPoints).toBeCloseTo(
+      2400 * 0.9 + 1200 * 0.9 * 1.19,
+      2,
+    );
+  });
 });

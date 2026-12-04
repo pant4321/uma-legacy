@@ -565,6 +565,36 @@ function classifySkill(
   return { kind: "white", basePoints: 500 };
 }
 
+function isEligible564Gold(skill: EvaluatedSkill, meta: CompactSkillMeta | undefined): boolean {
+  if (skill.kind !== "gold" && skill.kind !== "evo") return false;
+  const sidStr = String(skill.id);
+  const bundled = BUNDLED_SKILLS[sidStr];
+  const iconId = meta?.iconId ?? bundled?.iconId;
+  if (bundled?.category === "Passive") return false;
+  if (typeof iconId === "number" && iconId >= 10000 && iconId < 20000) return false;
+  if (iconId === 20062 || skill.id === 200431) return false; // Gate-start passive (Concentration)
+  return true;
+}
+
+/**
+ * Exact expected number of unused eligible gold skills (up to `maxTriggers`)
+ * given each gold skill's natural activation probability `p_i`.
+ */
+function expected564GoldRescues(eligibleProbs: number[], maxTriggers: 1 | 2): number {
+  if (eligibleProbs.length === 0) return 0;
+  let dp0 = 1;
+  let dp1 = 0;
+  let dp2Plus = 0;
+  for (const rawP of eligibleProbs) {
+    const p = Math.max(0, Math.min(1, rawP));
+    const miss = 1 - p;
+    dp2Plus = dp2Plus + dp1 * miss;
+    dp1 = dp1 * p + dp0 * miss;
+    dp0 = dp0 * p;
+  }
+  return maxTriggers === 1 ? 1 - dp0 : dp1 + 2 * dp2Plus;
+}
+
 export function evaluateRunnerForSlot(
   veteran: Veteran,
   track: TtTrack,
@@ -587,6 +617,8 @@ export function evaluateRunnerForSlot(
   const witEff = mode === "ceiling" ? Math.min(0.99, witProb + (1 - witProb) * 0.7) : witProb;
 
   const evaluatedSkills: EvaluatedSkill[] = [];
+  const eligible564GoldProbs: number[] = [];
+  let inherited564Entry: EvaluatedSkill | null = null;
   let nonUniquePts = 0;
   let activeGoldCount = 0;
   let deadSkillCount = 0;
@@ -611,7 +643,8 @@ export function evaluateRunnerForSlot(
     const meta = calibration.skillMeta[sidStr];
 
     if (s.id >= 900000 && s.id < 1000000) {
-      const rawRate = mode === "ceiling" ? 0.92 : 0.7;
+      const isInherited564 = s.id === 910071;
+      const rawRate = isInherited564 ? 1.0 : mode === "ceiling" ? 0.92 : 0.7;
       const effRate = rawRate * witEff;
       const expPts = 500 * effRate;
       nonUniquePts += expPts;
@@ -622,7 +655,7 @@ export function evaluateRunnerForSlot(
         if (effRate >= 0.45) activeWhiteRecoveries += effRate;
       }
 
-      evaluatedSkills.push({
+      const entry: EvaluatedSkill = {
         id: s.id,
         name: s.name,
         level: s.level,
@@ -632,7 +665,9 @@ export function evaluateRunnerForSlot(
         effectiveRate: effRate,
         expectedPoints: expPts,
         status: "inherited",
-      });
+      };
+      if (isInherited564) inherited564Entry = entry;
+      evaluatedSkills.push(entry);
       continue;
     }
 
@@ -700,7 +735,7 @@ export function evaluateRunnerForSlot(
 
     const expPts = basePoints * effRate;
     nonUniquePts += expPts;
-    evaluatedSkills.push({
+    const evalSkill: EvaluatedSkill = {
       id: s.id,
       name: s.name,
       level: s.level,
@@ -711,7 +746,22 @@ export function evaluateRunnerForSlot(
       expectedPoints: expPts,
       status,
       note,
-    });
+    };
+    if (isEligible564Gold(evalSkill, meta)) {
+      eligible564GoldProbs.push(effRate);
+    }
+    evaluatedSkills.push(evalSkill);
+  }
+
+  if (inherited564Entry) {
+    const rescued = expected564GoldRescues(eligible564GoldProbs, 1);
+    const extra564 = 1200 * inherited564Entry.effectiveRate * rescued;
+    nonUniquePts += extra564;
+    inherited564Entry.expectedPoints += extra564;
+    inherited564Entry.note =
+      eligible564GoldProbs.length > 0
+        ? `Includes +${Math.round(extra564)} EV from triggering an unused gold (${Math.round(rescued * 100)}% miss chance across ${eligible564GoldProbs.length} golds)`
+        : "No eligible active gold skills for 564 Escapades rescue";
   }
 
   let uniquePts = 0;
@@ -732,14 +782,20 @@ export function evaluateRunnerForSlot(
         uNote = "Insufficient recoveries (<3) for Festive Miracle";
       }
     } else if (isSummerGolshi) {
-      uRate = mode === "ceiling" ? 0.98 : 0.9;
-      const extra564 = mode === "ceiling" ? 2160 : 1440;
-      uniquePts += extra564;
-      uNote = `Includes +${extra564} EV from 564 Escapades extra gold triggers`;
+      uRate = mode === "ceiling" ? 0.98 : witEff;
     }
 
     const expU = baseU * uRate;
-    uniquePts += expU;
+    const extraGolshi564 = isSummerGolshi
+      ? 1200 * uRate * expected564GoldRescues(eligible564GoldProbs, 2)
+      : 0;
+    if (isSummerGolshi) {
+      uNote =
+        eligible564GoldProbs.length > 0
+          ? `Includes +${Math.round(extraGolshi564)} EV from 564 Escapades extra gold triggers`
+          : "No eligible active gold skills for 564 Escapades rescue";
+    }
+    uniquePts += expU + extraGolshi564;
     evaluatedSkills.unshift({
       id: ownUnique.id,
       name: ownUnique.name,
@@ -748,7 +804,7 @@ export function evaluateRunnerForSlot(
       basePoints: baseU,
       rawRate: uRate,
       effectiveRate: uRate,
-      expectedPoints: expU + (isSummerGolshi ? (mode === "ceiling" ? 2160 : 1440) : 0),
+      expectedPoints: expU + extraGolshi564,
       status: "unique",
       note: uNote,
     });
