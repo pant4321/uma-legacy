@@ -141,13 +141,27 @@ export function TeamTrialsView({
         ? [runner, ...baseAlts]
         : baseAlts;
 
+    const runnerTotalEv = runner.indivBaseScore * (runner.isAce ? 1.1 : 1);
+    const evBreakdownTitle = [
+      `Skill EV: ${fmtNum(runner.skillEv)}`,
+      `Place EV: ${fmtNum(runner.placementEv)}`,
+      `Strong Start EV: ${fmtNum(runner.strongStartEv)}`,
+      `Rush Penalty: ${fmtNum(runner.rushPenaltyEv)}`,
+      ...(runner.isAce ? [`Ace (+10%): +${fmtNum(runner.indivBaseScore * 0.1)}`] : []),
+      ...(mode !== "skills_only"
+        ? [`Est. Match Contribution (${result.totalMultiplier}x): ~${fmtNum(runnerTotalEv * result.totalMultiplier)}`]
+        : []),
+    ].join(" · ");
+
     return (
       <article
         key={cardKey}
         className={`${styles.card} ${runner.isAce ? styles.aceCard : ""}`}
       >
         <div className={styles.cardTop}>
-          <span className={styles.rating}>{fmtNum(v.rankScore)}</span>
+          <span className={styles.rating} title="In-game evaluation rating (rankScore)">
+            {fmtNum(v.rankScore)} <small className={styles.ratingLabel}>RTG</small>
+          </span>
           <div className={styles.badges}>
             {runner.isAce ? <span className={styles.aceBadge}>★ ACE</span> : null}
             {runner.locked ? <span className={styles.lockBadge}>LOCKED</span> : null}
@@ -201,9 +215,15 @@ export function TeamTrialsView({
           <span>Wit {v.wit}</span>
         </div>
 
-        <div className={styles.evRow}>
-          <span>Skill EV: <strong>{fmtNum(runner.skillEv)}</strong></span>
-          <span>Place EV: <strong>{fmtNum(runner.placementEv)}</strong></span>
+        <div className={styles.evBox} title={evBreakdownTitle}>
+          <div className={styles.evTotalRow}>
+            <span>Total EV{runner.isAce ? " (Ace)" : ""}</span>
+            <strong>{fmtNum(runnerTotalEv)}</strong>
+          </div>
+          <div className={styles.evRow}>
+            <span>Skill: <strong>{fmtNum(runner.skillEv)}</strong></span>
+            <span>Place: <strong>{fmtNum(runner.placementEv)}</strong></span>
+          </div>
         </div>
 
         <div className={styles.cardActions}>
@@ -227,7 +247,7 @@ export function TeamTrialsView({
               const optVal = `${alt.veteran.id}:${alt.style}`;
               return (
                 <option key={optVal} value={optVal}>
-                  {alt.veteran.rankScore} · {alt.veteran.name} ({TT_STYLE_LABELS[alt.style]})
+                  {fmtNum(alt.indivBaseScore)} EV · {alt.veteran.name} ({TT_STYLE_LABELS[alt.style]})
                 </option>
               );
             })}
@@ -428,8 +448,8 @@ export function TeamTrialsView({
             <div key={track} className={styles.column}>
               <div className={styles.colHeader}>
                 <strong>{TT_TRACK_LABELS[track]}</strong>
-                <span>
-                  {fmtNum(tr.trackRating)} · {tr.distinctStyles}/3 styles
+                <span title={`Track rating sum: ${fmtNum(tr.trackRating)}`}>
+                  {fmtNum(tr.trackBaseScore)} EV · {tr.distinctStyles}/3 styles
                 </span>
               </div>
               <div className={styles.colCards}>

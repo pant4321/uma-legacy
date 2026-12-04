@@ -218,6 +218,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ratingLabel {
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: #8fa3bd;
+  letter-spacing: 0.04em;
+}
+
 .badges {
   display: flex;
   flex-wrap: wrap;
@@ -326,13 +333,33 @@
   color: #f5a3a8;
 }
 
+.evBox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid #1e2838;
+  font-variant-numeric: tabular-nums;
+}
+
+.evTotalRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.8rem;
+  color: #b7c5d6;
+}
+
+.evTotalRow strong {
+  font-size: 0.94rem;
+  color: #7dd3fc;
+}
+
 .evRow {
   display: flex;
   justify-content: space-between;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: #9bb0ca;
-  padding-top: 0.25rem;
-  border-top: 1px solid #1e2838;
 }
 
 .evRow strong {
