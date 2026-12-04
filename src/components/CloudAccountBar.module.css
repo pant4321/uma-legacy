@@ -1,0 +1,121 @@
+.wrap {
+  position: relative;
+}
+
+.triggerBtn {
+  border: 1px solid #3d4c63;
+  border-radius: 8px;
+  background: transparent;
+  color: #e8edf4;
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  z-index: 50;
+  width: 300px;
+  padding: 0.85rem;
+  border: 1px solid #2e3d54;
+  border-radius: 10px;
+  background: #121821;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.panelCol {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.rowBetween {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.hint,
+.meta,
+.notice {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #b7c5d6;
+}
+
+.notice {
+  margin-top: 0.5rem;
+  color: #f6d57a;
+}
+
+.primaryBtn {
+  border: 0;
+  border-radius: 7px;
+  padding: 0.45rem 0.7rem;
+  background: #d7b56d;
+  color: #1a1408;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ghostBtn {
+  border: 1px solid #3d4c63;
+  border-radius: 7px;
+  padding: 0.35rem 0.6rem;
+  background: transparent;
+  color: #d6e1ee;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.linkBtn {
+  border: 0;
+  background: transparent;
+  color: #8bb4e8;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.linksBox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.linksBox a {
+  color: #8bb4e8;
+}
+
+.handleRow {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #2e3d54;
+  border-radius: 6px;
+  background: #0c1016;
+  color: #e8edf4;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.tokenBox {
+  display: block;
+  padding: 0.4rem;
+  border-radius: 6px;
+  background: #0c1016;
+  border: 1px solid #2e3d54;
+  font-size: 0.72rem;
+  word-break: break-all;
+  color: #93dfb0;
+}

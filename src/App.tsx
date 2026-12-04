@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CloudAccountBar, DEFAULT_CLOUD_API_ORIGIN } from "./components/CloudAccountBar";
 import { FilterPanel } from "./components/FilterPanel";
 import { HorseGrid } from "./components/HorseGrid";
 import {
@@ -268,11 +269,19 @@ export default function App() {
             </button>
           </nav>
         </div>
-        {activeTab === "legacy" ? (
-          <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
-            {menuOpen ? "Hide filters" : "Show filters"}
-          </button>
-        ) : null}
+        <div className={styles.barActions}>
+          <CloudAccountBar
+            apiOrigin={
+              syncUrl ? (() => { try { return new URL(syncUrl).origin; } catch { return DEFAULT_CLOUD_API_ORIGIN; } })() : DEFAULT_CLOUD_API_ORIGIN
+            }
+            veterans={veterans}
+          />
+          {activeTab === "legacy" ? (
+            <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
+              {menuOpen ? "Hide filters" : "Show filters"}
+            </button>
+          ) : null}
+        </div>
       </header>
       {activeTab === "tt" ? (
         <TeamTrialsView

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "query": "node scripts/query.mjs",
     "sync": "node scripts/sync.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:server": "vitest run --dir server/src"
   },
   "dependencies": {
     "react": "^19.1.1",
