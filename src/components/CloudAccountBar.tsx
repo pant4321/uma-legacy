@@ -19,6 +19,7 @@ type CloudProfile = {
   dataUrl: string;
   uiUrl: string;
   ttUiUrl: string;
+  mcpUrl?: string;
 };
 
 declare global {
@@ -322,6 +323,20 @@ export function CloudAccountBar({ apiOrigin, veterans }: Props) {
                       }}
                     >
                       Copy
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      className={styles.linkBtn}
+                      title={profile.mcpUrl ?? `${apiOrigin}/u/${encodeURIComponent(profile.user.handle)}/mcp`}
+                      onClick={() => {
+                        const mcpUrl =
+                          profile.mcpUrl ?? `${apiOrigin}/u/${encodeURIComponent(profile.user.handle)}/mcp`;
+                        void navigator.clipboard?.writeText(mcpUrl);
+                        setNotice(`Copied MCP URL: ${mcpUrl}`);
+                      }}
+                    >
+                      Copy MCP
                     </button>
                   </div>
                 </div>

@@ -164,4 +164,121 @@ describe("uma-legacy Oracle server", () => {
       db.close();
     }
   });
+
+  it("serves stateless Streamable HTTP MCP on /mcp and /u/:handle/mcp", async () => {
+    const { db, app } = setupTestServer();
+    try {
+      const up = await app.request("/veterans", {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer test-write-secret",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(sample),
+      });
+      expect(up.status).toBe(200);
+
+      // 1. Initialize handshake (even with narrow Accept header)
+      const initRes = await app.request("/u/pant/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "vitest-mcp", version: "1.0.0" },
+          },
+        }),
+      });
+      expect(initRes.status).toBe(200);
+      const initJson = (await initRes.json()) as {
+        result: { serverInfo: { name: string } };
+      };
+      expect(initJson.result.serverInfo.name).toBe("uma-legacy (pant)");
+
+      // 2. List tools
+      const listRes = await app.request("/u/pant/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+        }),
+      });
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        result: { tools: Array<{ name: string }> };
+      };
+      expect(listJson.result.tools.map((t) => t.name)).toEqual([
+        "get_roster_status",
+        "query_veterans",
+        "find_best_pairs",
+        "optimize_team_trials",
+        "score_team_trials",
+      ]);
+
+      // 3. Call query_veterans via /mcp primary alias
+      const queryRes = await app.request("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "query_veterans",
+            arguments: { limit: 3 },
+          },
+        }),
+      });
+      expect(queryRes.status).toBe(200);
+      const queryJson = (await queryRes.json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      const queryPayload = JSON.parse(queryJson.result.content[0].text) as {
+        uiUrl: string;
+        results: unknown[];
+      };
+      expect(queryPayload.uiUrl).toContain("%2Fu%2Fpant%2Fveterans");
+      expect(queryPayload.results.length).toBeGreaterThan(0);
+
+      // 4. Call optimize_team_trials
+      const ttRes = await app.request("/u/pant/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "optimize_team_trials",
+            arguments: { mode: "expected" },
+          },
+        }),
+      });
+      expect(ttRes.status).toBe(200);
+      const ttJson = (await ttRes.json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      const ttPayload = JSON.parse(ttJson.result.content[0].text) as {
+        uiUrl: string;
+        tracks: Record<string, unknown>;
+      };
+      expect(ttPayload.uiUrl).toContain("tab=tt");
+      expect(ttPayload.uiUrl).toContain("%2Fu%2Fpant%2Fveterans");
+      expect(Object.keys(ttPayload.tracks).length).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
+  });
 });

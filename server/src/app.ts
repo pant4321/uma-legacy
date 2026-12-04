@@ -40,6 +40,7 @@ import {
 } from "./auth";
 import type { CalibrationService } from "./calibration";
 import type { UmaDatabase, UserRow } from "./db";
+import { handleMcpRequest } from "./mcp";
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 const TT_MEMO_MAX = 64;
@@ -83,8 +84,9 @@ export function createServerApp(
     "*",
     cors({
       origin: "*",
-      allowMethods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization"],
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: ["Content-Type", "Authorization", "Accept", "Mcp-Session-Id", "Mcp-Protocol-Version"],
+      exposeHeaders: ["Mcp-Session-Id"],
       maxAge: 86400,
     }),
   );
@@ -139,6 +141,7 @@ export function createServerApp(
         allowDupStyle: true,
       }),
       apiBase: base,
+      mcpUrl: `${base}/mcp`,
     };
   }
 
@@ -340,7 +343,9 @@ export function createServerApp(
         "/tt-calibration",
         "/tt-team",
         "/tt-score",
+        "/mcp",
         "/u/:handle/veterans",
+        "/u/:handle/mcp",
         "/auth/google",
         "/me",
       ],
@@ -531,6 +536,13 @@ export function createServerApp(
     return handleTtScoreForUser(c, u);
   });
 
+  app.all("/u/:handle/mcp", (c) => {
+    const u = getUserOr404(c);
+    if (u instanceof Response) return u;
+    const dataUrl = `${resolveOrigin(c, config.publicOrigin)}/u/${encodeURIComponent(u.handle)}/veterans`;
+    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, db, calibration });
+  });
+
   // Default single-user read aliases (pointing to PRIMARY_HANDLE)
   function getPrimaryOr404(c: Context): UserRow | Response {
     const user = db.getUserByHandle(primaryHandle);
@@ -574,6 +586,13 @@ export function createServerApp(
     const u = getPrimaryOr404(c);
     if (u instanceof Response) return u;
     return handleTtScoreForUser(c, u);
+  });
+
+  app.all("/mcp", (c) => {
+    const u = getPrimaryOr404(c);
+    if (u instanceof Response) return u;
+    const dataUrl = `${resolveOrigin(c, config.publicOrigin)}/u/${encodeURIComponent(u.handle)}/veterans`;
+    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, db, calibration });
   });
 
   return app;
