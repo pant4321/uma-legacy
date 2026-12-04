@@ -268,24 +268,11 @@ export default function App() {
             </button>
           </nav>
         </div>
-        <div className={styles.barActions}>
-          {syncUrl ? (
-            <button
-              type="button"
-              className={styles.menuBtn}
-              onClick={() => void fetchRemoteRoster(syncUrl, true)}
-              disabled={syncing}
-              title={syncUrl}
-            >
-              {syncing ? "Syncing…" : "Sync"}
-            </button>
-          ) : null}
-          {activeTab === "legacy" ? (
-            <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
-              {menuOpen ? "Hide filters" : "Show filters"}
-            </button>
-          ) : null}
-        </div>
+        {activeTab === "legacy" ? (
+          <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
+            {menuOpen ? "Hide filters" : "Show filters"}
+          </button>
+        ) : null}
       </header>
       {activeTab === "tt" ? (
         <TeamTrialsView
