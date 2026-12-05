@@ -848,17 +848,24 @@ export function evaluateRunnerForSlot(
 
     const staShortfall =
       mode === "ceiling"
-        ? Math.max(0, 0.5 - survival.survivalRate) * 4.5
-        : (1 - survival.survivalRate) * 2.8;
+        ? Math.max(0, 0.5 - survival.survivalRate) * 1.8
+        : (1 - survival.survivalRate) * 1.2;
     combat -= staShortfall;
 
     const sig = 1 / (1 + Math.exp(-0.85 * combat));
+    const survBlend =
+      mode === "ceiling" ? Math.min(1, survival.survivalRate + 0.08) : survival.survivalRate;
+
     if (mode === "ceiling") {
-      placementEv = 6500 + 3500 * sig + 1800 * sig;
-      top5Prob = Math.min(0.98, 0.55 + 0.43 * sig);
+      const fullPlaceEv = 6500 + 3500 * sig + 1800 * sig;
+      const fullTop5 = Math.min(0.98, 0.55 + 0.43 * sig);
+      placementEv = 1500 + (fullPlaceEv - 1500) * survBlend;
+      top5Prob = 0.08 + (fullTop5 - 0.08) * survBlend;
     } else {
-      placementEv = 4200 + 5000 * sig + 1400 * sig;
-      top5Prob = 0.25 + 0.68 * sig;
+      const fullPlaceEv = 4200 + 5000 * sig + 1400 * sig;
+      const fullTop5 = 0.25 + 0.68 * sig;
+      placementEv = 800 + (fullPlaceEv - 800) * survBlend;
+      top5Prob = 0.03 + (fullTop5 - 0.03) * survBlend;
     }
   } else {
     placementEv = mode === "ceiling" ? 9000 : 7200;

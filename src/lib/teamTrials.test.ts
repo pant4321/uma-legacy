@@ -345,4 +345,30 @@ describe("teamTrials scoring and optimizer", () => {
       2,
     );
   });
+
+  it("collapses placementEv and top5Prob when stamina survival is 0% on Long", () => {
+    const empty = emptyCalibrationBundle();
+    const glassCannon = makeVet({
+      speed: 1450,
+      stamina: 400,
+      power: 1000,
+      guts: 500,
+      wit: 900,
+    });
+    const durable = makeVet({
+      speed: 1200,
+      stamina: 1200,
+      power: 900,
+      guts: 700,
+      wit: 900,
+    });
+
+    const glassEv = evaluateRunnerForSlot(glassCannon, "long", "front", empty)!;
+    const durableEv = evaluateRunnerForSlot(durable, "long", "front", empty)!;
+
+    expect(glassEv.staminaSurvivalRate).toBe(0);
+    expect(glassEv.placementEv).toBe(800);
+    expect(glassEv.top5Prob).toBeCloseTo(0.03, 3);
+    expect(durableEv.indivBaseScore).toBeGreaterThan(glassEv.indivBaseScore);
+  });
 });
