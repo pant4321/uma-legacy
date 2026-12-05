@@ -4,6 +4,7 @@
   border-radius: 8px;
   background: #1c2430;
   object-fit: cover;
+  object-position: top;
   flex-shrink: 0;
 }
 

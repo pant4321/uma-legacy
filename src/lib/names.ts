@@ -95,9 +95,22 @@ export function uniqueFactorsByType(type: number): FactorOption[] {
   return uniqueFactorsByTypes([type]);
 }
 
-export function characterIconUrl(cardId: number): string {
+export function characterIconFallbacks(cardId: number): string[] {
+  if (!cardId) return [];
   const charaId = charaIdFromCard(cardId);
-  return `https://uma.guide/icon/uma/chr_icon_${charaId}_${cardId}_01.webp`;
+  const baseCardId = charaId * 100 + 1;
+  const urls = [
+    `https://uma.guide/icon/uma/chr_icon_${charaId}_${cardId}_01.webp`,
+    `https://gametora.com/images/umamusume/characters/thumb/chara_stand_${charaId}_${cardId}.png`,
+  ];
+  if (cardId !== baseCardId) {
+    urls.push(`https://uma.guide/icon/uma/chr_icon_${charaId}_${baseCardId}_01.webp`);
+  }
+  return urls;
+}
+
+export function characterIconUrl(cardId: number): string {
+  return characterIconFallbacks(cardId)[0] ?? "";
 }
 
 export function skillIconUrl(iconId: number): string {

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { characterIconUrl } from "../lib/names";
+import { useMemo, useState } from "react";
+import { characterIconFallbacks } from "../lib/names";
 import styles from "./UmaIcon.module.css";
 
 type Props = {
@@ -9,9 +9,13 @@ type Props = {
 };
 
 export function UmaIcon({ cardId, name, size = "md" }: Props) {
-  const [failed, setFailed] = useState(false);
+  const urls = useMemo(() => characterIconFallbacks(cardId), [cardId]);
+  const [attempt, setAttempt] = useState<{ cardId: number; idx: number }>({ cardId, idx: 0 });
+  const idx = attempt.cardId === cardId ? attempt.idx : 0;
+  const src = urls[idx];
   const letter = name.trim().charAt(0).toUpperCase() || "?";
-  if (failed || !cardId) {
+
+  if (!src) {
     return (
       <span className={`${styles.fallback} ${styles[size]}`} aria-hidden="true">
         {letter}
@@ -21,10 +25,10 @@ export function UmaIcon({ cardId, name, size = "md" }: Props) {
   return (
     <img
       className={`${styles.img} ${styles[size]}`}
-      src={characterIconUrl(cardId)}
+      src={src}
       alt=""
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => setAttempt({ cardId, idx: idx + 1 })}
     />
   );
 }
