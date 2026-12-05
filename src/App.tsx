@@ -228,17 +228,29 @@ export default function App() {
     return <p className={styles.boot}>{syncUrl ? "Loading synced roster…" : "Loading saved roster…"}</p>;
   }
 
+  const legalFooter = (
+    <footer className={styles.footer}>
+      <span>Uma Legacy</span>
+      <a href="./privacy.html">Privacy Policy</a>
+      <a href="./terms.html">Terms of Service</a>
+      <a href="mailto:pantplays@gmail.com">Contact</a>
+    </footer>
+  );
+
   if (!veterans) {
     return (
-      <UploadPanel
-        error={error}
-        sampleLoading={sampleLoading}
-        syncLoading={syncing}
-        initialSyncUrl={syncUrl ?? ""}
-        onText={loadText}
-        onLoadSample={() => void loadSample()}
-        onLoadUrl={(url) => void fetchRemoteRoster(url, true)}
-      />
+      <>
+        <UploadPanel
+          error={error}
+          sampleLoading={sampleLoading}
+          syncLoading={syncing}
+          initialSyncUrl={syncUrl ?? ""}
+          onText={loadText}
+          onLoadSample={() => void loadSample()}
+          onLoadUrl={(url) => void fetchRemoteRoster(url, true)}
+        />
+        {legalFooter}
+      </>
     );
   }
 
@@ -332,6 +344,7 @@ export default function App() {
           />
         </>
       )}
+      {legalFooter}
     </div>
   );
 }

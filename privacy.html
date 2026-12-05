@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Uma Legacy</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: #0d1219;
+        color: #e6ecf5;
+        line-height: 1.6;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      a {
+        color: #d7b56d;
+      }
+      h1,
+      h2 {
+        color: #f4efe3;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: 1.85rem;
+      }
+      h2 {
+        margin-top: 1.75rem;
+        font-size: 1.15rem;
+      }
+      .meta {
+        color: #8fa3bd;
+        font-size: 0.9rem;
+      }
+      .back {
+        display: inline-block;
+        margin-bottom: 18px;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      code {
+        background: #17202e;
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 0.9em;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="./">← Back to Uma Legacy</a>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective Date: December 5, 2026 · Contact: <a href="mailto:pantplays@gmail.com">pantplays@gmail.com</a></p>
+
+      <p>
+        Uma Legacy is a companion tool for organizing and analyzing exported
+        <em>Umamusume: Pretty Derby</em> veteran roster data. This policy explains what data is
+        processed locally in your browser versus stored if you opt into cloud sync.
+      </p>
+
+      <h2>1. Local Browser Usage (No Sign-In Required)</h2>
+      <p>
+        If you upload or paste a roster JSON file without signing in, your veteran roster is parsed
+        and searched directly inside your browser and cached locally in browser storage
+        (<code>IndexedDB</code> / <code>localStorage</code>) so you do not have to re-upload it on
+        reload. Team Trials skill calibration data is fetched read-only from
+        <code>https://uma.draftedge.website</code>.
+      </p>
+
+      <h2>2. Google Sign-In &amp; Cloud Sync (Optional)</h2>
+      <p>
+        If you choose to click <strong>Sign in with Google</strong>, Uma Legacy receives only basic
+        identity information from Google Identity Services (your Google account ID, email address,
+        and display name). We do not request access to your Google Drive, Gmail, Contacts, Calendar,
+        or any other Google user data.
+      </p>
+      <ul>
+        <li>
+          <strong>Account data:</strong> Your Google subject ID, email address, display name, and
+          chosen trainer handle are stored on our API server (<code>https://uma.draftedge.website</code>)
+          to authenticate your uploads and manage your personal CLI sync token.
+        </li>
+        <li>
+          <strong>Published roster data:</strong> When you publish your veteran JSON via the web UI or
+          CLI sync token, that roster JSON is stored on the server so it can be loaded by your
+          shareable handle URL (<code>/u/&lt;handle&gt;/veterans</code>), Team Trials optimizer, and
+          optional AI MCP connector URL (<code>/u/&lt;handle&gt;/mcp</code>). Anyone who has your
+          share link can read the published game veteran stats associated with that handle.
+        </li>
+      </ul>
+
+      <h2>3. Analytics &amp; Server Logs</h2>
+      <p>
+        The static web interface uses Google Analytics (<code>G-Q17NK6V42P</code>) to measure
+        aggregate traffic and usage patterns. Standard web server logs on the cloud API may
+        temporarily record request metadata (such as IP address, timestamp, and path) for reliability
+        and security.
+      </p>
+
+      <h2>4. Data Retention &amp; Deletion</h2>
+      <p>
+        You can clear locally stored roster data at any time using the <strong>Clear</strong> button
+        in the app or by clearing site data in your browser. If you signed in with Google and want
+        your trainer account and cloud-synced roster deleted from <code>uma.draftedge.website</code>,
+        email <a href="mailto:pantplays@gmail.com">pantplays@gmail.com</a> from your account email.
+      </p>
+
+      <h2>5. Contact</h2>
+      <p>
+        Questions about this Privacy Policy can be sent to
+        <a href="mailto:pantplays@gmail.com">pantplays@gmail.com</a>.
+      </p>
+    </main>
+  </body>
+</html>

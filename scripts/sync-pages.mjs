@@ -13,5 +13,8 @@ await rm("assets", { recursive: true, force: true });
 await copyIfExists(path.join(dist, "assets"), "assets");
 await copyIfExists(path.join(dist, "index.html"), "index.html");
 await copyIfExists(path.join(dist, "favicon.svg"), "favicon.svg");
+await copyIfExists(path.join(dist, "oauth-logo-120.png"), "oauth-logo-120.png");
+await copyIfExists(path.join(dist, "privacy.html"), "privacy.html");
+await copyIfExists(path.join(dist, "terms.html"), "terms.html");
 await copyIfExists(path.join(dist, ".nojekyll"), ".nojekyll");
 await copyIfExists(path.join(dist, "sample-data.json"), "sample-data.json");

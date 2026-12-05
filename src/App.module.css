@@ -80,3 +80,26 @@
   color: #f0a3a3;
   font-size: 0.85rem;
 }
+
+.footer {
+  max-width: 1200px;
+  margin: 28px auto 0;
+  padding: 14px 16px 24px;
+  border-top: 1px solid #1e2838;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  color: #8fa3bd;
+}
+
+.footer a {
+  color: #d7b56d;
+  text-decoration: none;
+}
+
+.footer a:hover {
+  text-decoration: underline;
+}
