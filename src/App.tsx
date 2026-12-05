@@ -33,12 +33,14 @@ function initialTabFromUrl(): AppTab {
   return tab === "tt" || tab === "team-trials" ? "tt" : "legacy";
 }
 
-function deriveCalibrationEndpoint(syncUrl: string | null): string | null {
-  if (!syncUrl) return null;
+const DEFAULT_CALIBRATION_URL = `${DEFAULT_CLOUD_API_ORIGIN}/tt-calibration`;
+
+function deriveCalibrationEndpoint(syncUrl: string | null): string {
+  if (!syncUrl) return DEFAULT_CALIBRATION_URL;
   try {
     return `${new URL(syncUrl).origin}/tt-calibration`;
   } catch {
-    return null;
+    return DEFAULT_CALIBRATION_URL;
   }
 }
 
@@ -127,15 +129,19 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!calUrl) {
-      setCalStatus("fallback");
-      return;
+    async function loadCalibration(url: string): Promise<CalibrationBundle> {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (await r.json()) as CalibrationBundle;
     }
+
     setCalStatus("loading");
-    fetch(calUrl)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<CalibrationBundle>;
+    loadCalibration(calUrl)
+      .catch((err) => {
+        if (calUrl !== DEFAULT_CALIBRATION_URL) {
+          return loadCalibration(DEFAULT_CALIBRATION_URL);
+        }
+        throw err;
       })
       .then((bundle) => {
         if (!cancelled && bundle && bundle.skills) {
