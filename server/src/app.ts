@@ -28,6 +28,13 @@ import {
   parseLocksParam,
   serializeTeamResult,
 } from "../../src/lib/ttApi";
+import {
+  callSimOptimize,
+  callSimScore,
+  compactVeteransForSim,
+  formatTeamSimText,
+  type SimMood,
+} from "../../src/lib/ttSim";
 import type { SortKey } from "../../src/types";
 import {
   constantTimeTokenEqual,
@@ -53,6 +60,7 @@ export type ServerConfig = {
   googleClientId?: string;
   uiBaseUrl?: string;
   publicOrigin?: string;
+  simApiUrl?: string;
   verifyGoogleToken?: (idToken: string, clientId: string) => ReturnType<typeof verifyGoogleIdToken>;
 };
 
@@ -136,7 +144,7 @@ export function createServerApp(
         dataUrl,
         mode: "expected",
         statsWeight: "balanced",
-        supportBonusPct: 25,
+        supportBonusPct: 0,
         oppMargin: 5000,
         allowDupStyle: true,
       }),
@@ -193,23 +201,68 @@ export function createServerApp(
     return c.json({ updatedAt: stored.updatedAt ?? null, uiUrl, ...res });
   }
 
-  function handleTtTeamForUser(c: Context, user: UserRow, dataUrl: string) {
+  async function handleTtTeamForUser(c: Context, user: UserRow, dataUrl: string) {
     const stored = db.loadRoster(user.id);
     if (!stored || stored.veterans.length === 0) {
       return c.json({ error: "No roster uploaded yet." }, 404);
     }
     const bundle = calibration.getBundle();
+    const engine = c.req.query("engine") === "sim" ? "sim" : "heuristic";
     const modeParam = c.req.query("mode") as TtMode | undefined;
     const statsParam = c.req.query("statsWeight") as TtStatsWeight | undefined;
     const mode: TtMode =
       modeParam && ["expected", "ceiling", "skills_only"].includes(modeParam) ? modeParam : "expected";
     const statsWeight: TtStatsWeight =
       statsParam && ["balanced", "skills_only"].includes(statsParam) ? statsParam : "balanced";
-    const supportBonusPct = numParam(c.req.query("supportBonus")) ?? 25;
+    const supportBonusPct = numParam(c.req.query("supportBonus")) ?? 0;
     const oppMargin = numParam(c.req.query("oppMargin")) ?? 5000;
     const allowDupStyle = c.req.query("allowDupStyle") !== "false";
+    const mood: SimMood = numParam(c.req.query("mood")) === 5 ? 5 : 4;
     const lockRaw = c.req.query("lock") ?? null;
     const excludeRaw = c.req.query("exclude") ?? null;
+
+    const uiUrl = buildTeamTrialsUiUrl({
+      uiBaseUrl,
+      dataUrl,
+      mode,
+      statsWeight,
+      supportBonusPct,
+      oppMargin,
+      allowDupStyle,
+      lockParam: lockRaw,
+    });
+
+    let extraWarning: string | null = null;
+    if (engine === "sim") {
+      if (!config.simApiUrl) {
+        extraWarning = "Frame-exact simulator not configured (SIM_API_URL unset); using heuristic optimizer.";
+      } else {
+        try {
+          const simRes = await callSimOptimize(config.simApiUrl, {
+            veterans: compactVeteransForSim(stored.veterans),
+            mode: mode === "ceiling" ? "ceiling" : "expected",
+            supportBonusPct,
+            oppMargin,
+            allowDupStyle,
+            mood,
+            locks: parseLocksParam(lockRaw),
+            excludeVeteranIds: parseExcludeParam(excludeRaw),
+          });
+          if (c.req.query("format") === "text") {
+            return c.text(formatTeamSimText(simRes, stored.updatedAt, uiUrl));
+          }
+          return c.json({
+            engine: "sim",
+            updatedAt: stored.updatedAt ?? null,
+            uiUrl,
+            ...simRes,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "unknown error";
+          extraWarning = `Simulator unavailable (${msg}); fell back to heuristic optimizer.`;
+        }
+      }
+    }
 
     const memoKey = JSON.stringify([
       user.id,
@@ -242,20 +295,11 @@ export function createServerApp(
       ttMemo.set(memoKey, res);
     }
 
-    const uiUrl = buildTeamTrialsUiUrl({
-      uiBaseUrl,
-      dataUrl,
-      mode,
-      statsWeight,
-      supportBonusPct,
-      oppMargin,
-      allowDupStyle,
-      lockParam: lockRaw,
-    });
+    const outRes = extraWarning ? { ...res, warnings: [extraWarning, ...res.warnings] } : res;
     if (c.req.query("format") === "text") {
-      return c.text(formatTeamTrialsText(res, stored.updatedAt, uiUrl));
+      return c.text(formatTeamTrialsText(outRes, stored.updatedAt, uiUrl));
     }
-    return c.json(serializeTeamResult(res, stored.updatedAt, uiUrl));
+    return c.json(serializeTeamResult(outRes, stored.updatedAt, uiUrl));
   }
 
   async function handleTtScoreForUser(c: Context, user: UserRow) {
@@ -267,8 +311,11 @@ export function createServerApp(
     let slots: Partial<Record<TtTrack, CustomSlotInput[]>> = {};
     let mode = (c.req.query("mode") as TtMode | undefined) ?? "expected";
     let statsWeight = (c.req.query("statsWeight") as TtStatsWeight | undefined) ?? "balanced";
-    let supportBonusPct = numParam(c.req.query("supportBonus")) ?? 25;
+    let supportBonusPct = numParam(c.req.query("supportBonus")) ?? 0;
     let oppMargin = numParam(c.req.query("oppMargin")) ?? 5000;
+    let engine = c.req.query("engine") === "sim" ? "sim" : "heuristic";
+    let mood: SimMood = numParam(c.req.query("mood")) === 5 ? 5 : 4;
+    let matches = numParam(c.req.query("matches"));
 
     if (c.req.method === "POST") {
       try {
@@ -278,17 +325,52 @@ export function createServerApp(
           statsWeight?: TtStatsWeight;
           supportBonusPct?: number;
           oppMargin?: number;
+          engine?: "heuristic" | "sim";
+          mood?: number;
+          matches?: number;
         };
         slots = body.slots ?? {};
         if (body.mode) mode = body.mode;
         if (body.statsWeight) statsWeight = body.statsWeight;
         if (typeof body.supportBonusPct === "number") supportBonusPct = body.supportBonusPct;
         if (typeof body.oppMargin === "number") oppMargin = body.oppMargin;
+        if (body.engine === "sim") engine = "sim";
+        if (body.mood === 5) mood = 5;
+        if (typeof body.matches === "number") matches = body.matches;
       } catch {
         return c.json({ error: "Invalid JSON body for /tt-score." }, 400);
       }
     } else {
       slots = parseCustomSlotsParam(c.req.query("slots"));
+    }
+
+    let extraWarning: string | null = null;
+    if (engine === "sim") {
+      if (!config.simApiUrl) {
+        extraWarning = "Frame-exact simulator not configured (SIM_API_URL unset); using heuristic scorer.";
+      } else {
+        try {
+          const simRes = await callSimScore(config.simApiUrl, {
+            veterans: compactVeteransForSim(stored.veterans),
+            slots,
+            matches,
+            supportBonusPct,
+            oppMargin,
+            mood,
+          });
+          if (c.req.query("format") === "text") {
+            return c.text(formatTeamSimText(simRes, stored.updatedAt));
+          }
+          return c.json({
+            engine: "sim",
+            updatedAt: stored.updatedAt ?? null,
+            ...simRes,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "unknown error";
+          extraWarning = `Simulator unavailable (${msg}); fell back to heuristic scorer.`;
+        }
+      }
     }
 
     const res = scoreCustomTeamTrials(stored.veterans, bundle, slots, {
@@ -297,10 +379,11 @@ export function createServerApp(
       supportBonusPct,
       oppMargin,
     });
+    const outRes = extraWarning ? { ...res, warnings: [extraWarning, ...res.warnings] } : res;
     if (c.req.query("format") === "text") {
-      return c.text(formatTeamTrialsText(res, stored.updatedAt));
+      return c.text(formatTeamTrialsText(outRes, stored.updatedAt));
     }
-    return c.json(serializeTeamResult(res, stored.updatedAt));
+    return c.json(serializeTeamResult(outRes, stored.updatedAt));
   }
 
   async function handleUploadForUser(c: Context, user: UserRow) {
@@ -540,7 +623,7 @@ export function createServerApp(
     const u = getUserOr404(c);
     if (u instanceof Response) return u;
     const dataUrl = `${resolveOrigin(c, config.publicOrigin)}/u/${encodeURIComponent(u.handle)}/veterans`;
-    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, db, calibration });
+    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, simApiUrl: config.simApiUrl, db, calibration });
   });
 
   // Default single-user read aliases (pointing to PRIMARY_HANDLE)
@@ -592,7 +675,7 @@ export function createServerApp(
     const u = getPrimaryOr404(c);
     if (u instanceof Response) return u;
     const dataUrl = `${resolveOrigin(c, config.publicOrigin)}/u/${encodeURIComponent(u.handle)}/veterans`;
-    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, db, calibration });
+    return handleMcpRequest(c, { user: u, dataUrl, uiBaseUrl, simApiUrl: config.simApiUrl, db, calibration });
   });
 
   return app;

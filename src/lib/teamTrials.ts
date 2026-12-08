@@ -948,7 +948,7 @@ export function optimizeTeamTrials(
 ): TtTeamResult {
   const mode: TtMode = options.mode ?? "expected";
   const statsWeight: TtStatsWeight = options.statsWeight ?? "balanced";
-  const supportBonusPct = options.supportBonusPct ?? 25;
+  const supportBonusPct = options.supportBonusPct ?? 0;
   const oppMargin = options.oppMargin ?? 5000;
   const allowDupStyle = options.allowDupStyle ?? true;
   const excludeSet = new Set(options.excludeVeteranIds ?? []);
@@ -1285,7 +1285,7 @@ export function scoreCustomTeamTrials(
 ): TtTeamResult {
   const mode: TtMode = options.mode ?? "expected";
   const statsWeight: TtStatsWeight = options.statsWeight ?? "balanced";
-  const supportBonusPct = options.supportBonusPct ?? 25;
+  const supportBonusPct = options.supportBonusPct ?? 0;
   const oppMargin = options.oppMargin ?? 5000;
   const vetById = new Map(veterans.map((v) => [v.id, v]));
   const warnings: string[] = [];

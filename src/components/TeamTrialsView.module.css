@@ -85,6 +85,101 @@
   cursor: pointer;
 }
 
+.simActions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.simBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid #3c7dd9;
+  background: #1d4e9e;
+  color: #f5f9ff;
+  border-radius: 6px;
+  padding: 0.32rem 0.72rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.simBtn:hover:not(:disabled) {
+  background: #2560bf;
+}
+
+.simBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ghostActionBtn {
+  border: 1px solid #2e3d54;
+  background: #17202e;
+  color: #cfe0f5;
+  border-radius: 6px;
+  padding: 0.3rem 0.62rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.ghostActionBtn:hover:not(:disabled) {
+  background: #1e2a3c;
+}
+
+.ghostActionBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.spinner {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #ffffff;
+  animation: ttSpin 0.75s linear infinite;
+}
+
+@keyframes ttSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.simBanner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.85rem;
+  background: #13253a;
+  border: 1px solid #2c5282;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  color: #cfe4fc;
+}
+
+.simStaleBanner {
+  background: #231c12;
+  border-color: #6b4f24;
+  color: #f4d39c;
+}
+
+.simBannerBtn {
+  border: 1px solid #59442b;
+  background: #2f2314;
+  color: #fbd89d;
+  border-radius: 6px;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .calBadge {
   margin-left: auto;
   font-size: 0.76rem;

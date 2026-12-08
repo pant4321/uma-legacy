@@ -78,7 +78,7 @@ export function buildTeamTrialsUiUrl(params: {
   u.searchParams.set("data", params.dataUrl);
   if (params.mode !== "expected") u.searchParams.set("mode", params.mode);
   if (params.statsWeight !== "balanced") u.searchParams.set("statsWeight", params.statsWeight);
-  if (params.supportBonusPct !== 25) {
+  if (params.supportBonusPct !== 0) {
     u.searchParams.set("supportBonus", String(params.supportBonusPct));
   }
   if (params.oppMargin !== 5000) u.searchParams.set("oppMargin", String(params.oppMargin));

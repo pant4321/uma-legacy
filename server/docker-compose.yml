@@ -5,8 +5,7 @@ services:
       dockerfile: server/Dockerfile
     container_name: uma-legacy-api
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:3100:3100"
+    network_mode: host
     env_file:
       - .env
     volumes:

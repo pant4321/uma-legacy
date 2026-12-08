@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import {
   buildUmaLegacyUrl,
+  parseRosterText,
   runPairQuery,
   runVeteranQuery,
 } from "../../src/lib/queryApi";
@@ -14,7 +15,8 @@ import {
   type TtTrack,
 } from "../../src/lib/teamTrials";
 import { buildTeamTrialsUiUrl, serializeTeamResult } from "../../src/lib/ttApi";
-import type { SortKey } from "../../src/types";
+import { callSimOptimize, callSimScore, compactVeteransForSim } from "../../src/lib/ttSim";
+import type { SortKey, Veteran } from "../../src/types";
 import type { CalibrationService } from "./calibration";
 import type { UmaDatabase, UserRow } from "./db";
 
@@ -62,10 +64,11 @@ function createUserMcpServer(deps: {
   user: UserRow;
   dataUrl: string;
   uiBaseUrl: string;
+  simApiUrl?: string;
   db: UmaDatabase;
   calibration: CalibrationService;
 }): McpServer {
-  const { user, dataUrl, uiBaseUrl, db, calibration } = deps;
+  const { user, dataUrl, uiBaseUrl, simApiUrl, db, calibration } = deps;
   const server = new McpServer({
     name: `uma-legacy (${user.handle})`,
     version: "1.0.0",
@@ -94,7 +97,7 @@ function createUserMcpServer(deps: {
           dataUrl,
           mode: "expected",
           statsWeight: "balanced",
-          supportBonusPct: 25,
+          supportBonusPct: 0,
           oppMargin: 5000,
           allowDupStyle: true,
         }),
@@ -226,7 +229,7 @@ function createUserMcpServer(deps: {
       }
       const mode = args.mode ?? "expected";
       const statsWeight = args.statsWeight ?? "balanced";
-      const supportBonusPct = args.supportBonusPct ?? 25;
+      const supportBonusPct = args.supportBonusPct ?? 0;
       const oppMargin = args.oppMargin ?? 5000;
       const allowDupStyle = args.allowDupStyle ?? true;
 
@@ -304,11 +307,177 @@ function createUserMcpServer(deps: {
         {
           mode: args.mode ?? "expected",
           statsWeight: args.statsWeight ?? "balanced",
-          supportBonusPct: args.supportBonusPct ?? 25,
+          supportBonusPct: args.supportBonusPct ?? 0,
           oppMargin: args.oppMargin ?? 5000,
         },
       );
       return textResult(serializeTeamResult(res, stored.updatedAt));
+    },
+  );
+
+  async function resolveSimVeterans(args: {
+    veteransUrl?: string;
+    veterans?: unknown[];
+  }): Promise<{ ok: true; veterans: Veteran[]; sourceUrl: string } | { ok: false; error: string }> {
+    if (Array.isArray(args.veterans) && args.veterans.length > 0) {
+      try {
+        const parsed = parseRosterText(JSON.stringify(args.veterans));
+        return { ok: true, veterans: parsed, sourceUrl: dataUrl };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Invalid veterans array." };
+      }
+    }
+    if (args.veteransUrl) {
+      let urlObj: URL;
+      try {
+        urlObj = new URL(args.veteransUrl);
+      } catch {
+        return { ok: false, error: "Invalid veteransUrl." };
+      }
+      if (urlObj.protocol !== "https:" && urlObj.protocol !== "http:") {
+        return { ok: false, error: "veteransUrl must use http:// or https://." };
+      }
+      const res = await fetch(urlObj.toString());
+      if (!res.ok) {
+        return { ok: false, error: `Failed to fetch veteransUrl (${res.status}).` };
+      }
+      try {
+        const parsed = parseRosterText(await res.text());
+        return { ok: true, veterans: parsed, sourceUrl: urlObj.toString() };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Invalid remote roster payload." };
+      }
+    }
+    const stored = db.loadRoster(user.id);
+    if (!stored || stored.veterans.length === 0) {
+      return { ok: false, error: "No veterans roster uploaded yet for this trainer." };
+    }
+    return { ok: true, veterans: stored.veterans, sourceUrl: dataUrl };
+  }
+
+  server.registerTool(
+    "tt_sim_optimize",
+    {
+      title: "Simulate & Optimize Team Trials (Exact)",
+      description:
+        "Run frame-exact 12-runner Team Trials race simulation to optimize a 15-Uma lineup and return ranked per-Uma results (leading with rankScore), simulated Mean/P90/Max match scores, and per-track Win/Trio/Top-5 rates.",
+      inputSchema: {
+        veteransUrl: z.string().optional().describe("Optional URL returning exported trainer veterans JSON."),
+        veterans: z.array(z.unknown()).optional().describe("Optional inline array of exported veteran objects."),
+        mode: z.enum(["expected", "ceiling"]).optional().describe("expected (mean score, default) or ceiling (P90)."),
+        supportBonusPct: z.number().min(0).max(100).optional().describe("Support Card Bonus % (default 0)."),
+        oppMargin: z.number().min(0).max(50000).optional().describe("Opponent score margin assumption (default 5000)."),
+        allowDupStyle: z.boolean().optional().describe("Allow duplicate running styles per track (default true)."),
+        mood: z.union([z.literal(4), z.literal(5)]).optional().describe("Trainer mood: 4 = Good (default), 5 = Great/Parfait."),
+        locks: z
+          .array(
+            z.object({
+              track: TRACK_ENUM,
+              veteranId: z.number().int(),
+              style: STYLE_ENUM.optional(),
+            }),
+          )
+          .optional()
+          .describe("Optional runners locked to specific tracks/styles."),
+        excludeVeteranIds: z.array(z.number().int()).optional().describe("Optional veteran IDs to exclude."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) => {
+      if (!simApiUrl) {
+        return errorResult("Frame-exact simulator is not configured on this server (SIM_API_URL unset).");
+      }
+      const resolved = await resolveSimVeterans(args);
+      if (!resolved.ok) return errorResult(resolved.error);
+      const mode = args.mode ?? "expected";
+      const supportBonusPct = args.supportBonusPct ?? 0;
+      const oppMargin = args.oppMargin ?? 5000;
+      const allowDupStyle = args.allowDupStyle ?? true;
+      const mood = args.mood ?? 4;
+
+      try {
+        const simRes = await callSimOptimize(simApiUrl, {
+          veterans: compactVeteransForSim(resolved.veterans),
+          mode,
+          supportBonusPct,
+          oppMargin,
+          allowDupStyle,
+          mood,
+          locks: args.locks,
+          excludeVeteranIds: args.excludeVeteranIds,
+        });
+        const lockParam = args.locks?.length
+          ? args.locks.map((l) => `${l.track}:${l.veteranId}${l.style ? `:${l.style}` : ""}`).join(",")
+          : undefined;
+        const uiUrl = buildTeamTrialsUiUrl({
+          uiBaseUrl,
+          dataUrl: resolved.sourceUrl,
+          mode,
+          statsWeight: "balanced",
+          supportBonusPct,
+          oppMargin,
+          allowDupStyle,
+          lockParam,
+        });
+        return textResult({ uiUrl, ...simRes });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Frame-exact simulator request failed.");
+      }
+    },
+  );
+
+  server.registerTool(
+    "tt_sim_score",
+    {
+      title: "Score Custom Team Trials Lineup (Exact)",
+      description:
+        "Run frame-exact 12-runner Team Trials race simulation across a custom or partial 15-Uma slot lineup and return Mean/P90/Max scores and per-runner stats.",
+      inputSchema: {
+        veteransUrl: z.string().optional().describe("Optional URL returning exported trainer veterans JSON."),
+        veterans: z.array(z.unknown()).optional().describe("Optional inline array of exported veteran objects."),
+        slots: z.object({
+          sprint: z
+            .array(z.object({ veteranId: z.number().int(), style: STYLE_ENUM, isAce: z.boolean().optional() }))
+            .optional(),
+          mile: z
+            .array(z.object({ veteranId: z.number().int(), style: STYLE_ENUM, isAce: z.boolean().optional() }))
+            .optional(),
+          medium: z
+            .array(z.object({ veteranId: z.number().int(), style: STYLE_ENUM, isAce: z.boolean().optional() }))
+            .optional(),
+          long: z
+            .array(z.object({ veteranId: z.number().int(), style: STYLE_ENUM, isAce: z.boolean().optional() }))
+            .optional(),
+          dirt: z
+            .array(z.object({ veteranId: z.number().int(), style: STYLE_ENUM, isAce: z.boolean().optional() }))
+            .optional(),
+        }),
+        matches: z.number().int().min(5).max(200).optional().describe("Number of simulated TT matches (5..200)."),
+        supportBonusPct: z.number().min(0).max(100).optional().describe("Support Card Bonus % (default 0)."),
+        oppMargin: z.number().min(0).max(50000).optional().describe("Opponent score margin assumption (default 5000)."),
+        mood: z.union([z.literal(4), z.literal(5)]).optional().describe("Trainer mood: 4 = Good (default), 5 = Great/Parfait."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) => {
+      if (!simApiUrl) {
+        return errorResult("Frame-exact simulator is not configured on this server (SIM_API_URL unset).");
+      }
+      const resolved = await resolveSimVeterans(args);
+      if (!resolved.ok) return errorResult(resolved.error);
+      try {
+        const simRes = await callSimScore(simApiUrl, {
+          veterans: compactVeteransForSim(resolved.veterans),
+          slots: args.slots as Partial<Record<TtTrack, CustomSlotInput[]>>,
+          matches: args.matches,
+          supportBonusPct: args.supportBonusPct ?? 0,
+          oppMargin: args.oppMargin ?? 5000,
+          mood: args.mood ?? 4,
+        });
+        return textResult(simRes);
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Frame-exact simulator request failed.");
+      }
     },
   );
 
@@ -321,6 +490,7 @@ export async function handleMcpRequest(
     user: UserRow;
     dataUrl: string;
     uiBaseUrl: string;
+    simApiUrl?: string;
     db: UmaDatabase;
     calibration: CalibrationService;
   },

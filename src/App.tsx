@@ -44,6 +44,18 @@ function deriveCalibrationEndpoint(syncUrl: string | null): string {
   }
 }
 
+function deriveSimEndpoint(syncUrl: string | null): string | null {
+  if (syncUrl) {
+    try {
+      return `${new URL(syncUrl).origin}/sim`;
+    } catch {
+      // fall through to env override
+    }
+  }
+  const envSim = import.meta.env.VITE_SIM_API_URL?.trim();
+  return envSim ? envSim.replace(/\/+$/, "") : null;
+}
+
 export default function App() {
   const initialUrlParams = useMemo(() => parseAppUrlParams(window.location.search), []);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTabFromUrl);
@@ -126,6 +138,7 @@ export default function App() {
   );
 
   const calUrl = useMemo(() => deriveCalibrationEndpoint(syncUrl), [syncUrl]);
+  const simApiUrl = useMemo(() => deriveSimEndpoint(syncUrl), [syncUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -307,6 +320,7 @@ export default function App() {
           calibration={calibration}
           calStatus={calStatus}
           config={ttConfig}
+          simApiUrl={simApiUrl}
           onConfigChange={setTtConfig}
         />
       ) : (

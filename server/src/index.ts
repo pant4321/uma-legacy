@@ -15,6 +15,7 @@ const jwtSecret = process.env.JWT_SECRET || writeToken || generateRandomToken(32
 const googleClientId = process.env.GOOGLE_CLIENT_ID || undefined;
 const uiBaseUrl = process.env.UI_BASE_URL || undefined;
 const publicOrigin = process.env.PUBLIC_ORIGIN || undefined;
+const simApiUrl = process.env.SIM_API_URL?.trim() || undefined;
 
 const db = new UmaDatabase(dbPath);
 db.ensurePrimaryUser(primaryHandle, primaryEmail);
@@ -33,6 +34,7 @@ const app = createServerApp(db, calibration, {
   googleClientId,
   uiBaseUrl,
   publicOrigin,
+  simApiUrl,
 });
 
 const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
