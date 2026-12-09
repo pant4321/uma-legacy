@@ -100,11 +100,14 @@ export function characterIconFallbacks(cardId: number): string[] {
   const charaId = charaIdFromCard(cardId);
   const baseCardId = charaId * 100 + 1;
   const urls = [
-    `https://uma.guide/icon/uma/chr_icon_${charaId}_${cardId}_01.webp`,
     `https://gametora.com/images/umamusume/characters/thumb/chara_stand_${charaId}_${cardId}.png`,
+    `https://uma.guide/icon/uma/chr_icon_${charaId}_${cardId}_01.webp`,
   ];
   if (cardId !== baseCardId) {
-    urls.push(`https://uma.guide/icon/uma/chr_icon_${charaId}_${baseCardId}_01.webp`);
+    urls.push(
+      `https://gametora.com/images/umamusume/characters/thumb/chara_stand_${charaId}_${baseCardId}.png`,
+      `https://uma.guide/icon/uma/chr_icon_${charaId}_${baseCardId}_01.webp`,
+    );
   }
   return urls;
 }

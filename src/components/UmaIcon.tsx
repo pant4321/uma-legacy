@@ -28,6 +28,7 @@ export function UmaIcon({ cardId, name, size = "md" }: Props) {
       src={src}
       alt=""
       loading="lazy"
+      referrerPolicy="no-referrer"
       onError={() => setAttempt({ cardId, idx: idx + 1 })}
     />
   );
