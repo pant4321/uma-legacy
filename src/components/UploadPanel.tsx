@@ -77,7 +77,7 @@ export function UploadPanel({
             className={styles.urlInput}
             value={syncUrl}
             onChange={(event) => setSyncUrl(event.target.value)}
-            placeholder="https://your-worker.workers.dev/veterans"
+            placeholder="Paste your roster sync URL…"
           />
           <button
             type="button"
@@ -96,7 +96,7 @@ export function UploadPanel({
           className={styles.paste}
           value={paste}
           onChange={(event) => setPaste(event.target.value)}
-          placeholder='[{ "card_id": 100101, ... }]'
+          placeholder="Paste the contents of your data.json file here…"
           rows={6}
         />
       </label>
