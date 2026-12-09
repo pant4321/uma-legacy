@@ -1,3 +1,4 @@
+import { TT_TRACKS, type TtStyle, type TtTrack } from "./teamTrials";
 import type { TeamSimResponse } from "./ttSim";
 
 export interface SimProgress {
@@ -78,12 +79,15 @@ async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHan
       const count = Math.max(2, Math.min(hw, 8));
       createdWorkers = Array.from({ length: count }, () => new WorkerHandle());
 
-      await Promise.all(
-        createdWorkers.map((w) => {
-          const copy = dataBytes.slice();
-          return w.call('init', { wasmJsUrl, wasmBgUrl, dataBuffer: copy.buffer }, [copy.buffer]);
-        }),
-      );
+      // Stagger worker initialization in pairs to avoid a cold-start WASM memory/CPU spike
+      for (let i = 0; i < createdWorkers.length; i += 2) {
+        await Promise.all(
+          createdWorkers.slice(i, i + 2).map((w) => {
+            const copy = dataBytes.slice();
+            return w.call('init', { wasmJsUrl, wasmBgUrl, dataBuffer: copy.buffer }, [copy.buffer]);
+          }),
+        );
+      }
       return createdWorkers;
     })().catch((err) => {
       for (const w of createdWorkers) w.terminate();
@@ -98,6 +102,278 @@ function shardJobs<T>(items: T[], numShards: number): T[][] {
   const shards: T[][] = Array.from({ length: Math.min(numShards, items.length) }, () => []);
   items.forEach((item, idx) => shards[idx % shards.length].push(item));
   return shards;
+}
+
+export type CandidateScoreItem = {
+  track: TtTrack;
+  veteranId: number;
+  style: number;
+  avgPts: number;
+};
+
+type SlotEntry = { veteranId: number; style: TtStyle; isAce: boolean };
+export type SolvedFinalist = { totalRating: number; slots: Record<TtTrack, SlotEntry[]> };
+
+const STYLE_BY_NUM: Record<number, TtStyle> = {
+  1: "front",
+  2: "pace",
+  3: "late",
+  4: "end",
+};
+
+function styleToNum(st: string | undefined): number | null {
+  if (!st) return null;
+  switch (st.toLowerCase()) {
+    case "front":
+    case "nige":
+    case "1":
+      return 1;
+    case "pace":
+    case "senko":
+    case "2":
+      return 2;
+    case "late":
+    case "sashi":
+    case "3":
+      return 3;
+    case "end":
+    case "oikomi":
+    case "4":
+      return 4;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Solve top 3 disjoint finalist 15-Uma teams from Round 2 candidate simulation scores.
+ * Deduplicates per-track squads by character-set and searches most-constrained tracks first,
+ * cleanly falling back to partial tracks (<3 runners) when a small roster lacks enough characters.
+ */
+export function solveFinalistsFromR2(
+  req: {
+    veterans: Array<{ id: number; charaId: number; rankScore: number }>;
+    allowDupStyle?: boolean;
+    locks?: Array<{ track: string; veteranId: number; style?: string }>;
+  },
+  r2Scores: CandidateScoreItem[],
+): SolvedFinalist[] {
+  const vetMap = new Map(req.veterans.map((v) => [v.id, v]));
+  const allowDupStyle = req.allowDupStyle !== false;
+  const locksByTrack = new Map<TtTrack, Array<{ track: string; veteranId: number; style?: string }>>();
+  for (const lk of req.locks ?? []) {
+    const tr = lk.track as TtTrack;
+    if (!TT_TRACKS.includes(tr)) continue;
+    const arr = locksByTrack.get(tr) ?? [];
+    arr.push(lk);
+    locksByTrack.set(tr, arr);
+  }
+
+  type Cand = { veteranId: number; charaId: number; rankScore: number; style: number; avgPts: number };
+  const candsByTrack = new Map<TtTrack, Cand[]>();
+
+  for (const t of TT_TRACKS) {
+    const raw = r2Scores.filter((c) => c.track === t);
+    const trackLocks = locksByTrack.get(t) ?? [];
+    const isLockedCand = (c: Cand) =>
+      trackLocks.some((lk) => {
+        if (lk.veteranId !== c.veteranId) return false;
+        const reqSt = styleToNum(lk.style);
+        return reqSt === null || reqSt === c.style;
+      });
+    const sorted = raw
+      .map((c) => {
+        const v = vetMap.get(c.veteranId);
+        if (!v) return null;
+        return {
+          veteranId: v.id,
+          charaId: v.charaId,
+          rankScore: v.rankScore,
+          style: c.style,
+          avgPts: c.avgPts,
+        };
+      })
+      .filter((x): x is Cand => x !== null)
+      .sort((a, b) => b.avgPts - a.avgPts);
+
+    // Always retain locked entries first so a locked candidate ranked outside top 24 is never dropped
+    const bestPerCharStyle = new Set<string>();
+    const filtered: Cand[] = [];
+    for (const c of sorted) {
+      if (isLockedCand(c)) {
+        bestPerCharStyle.add(`${c.charaId}:${c.style}`);
+        filtered.push(c);
+      }
+    }
+    let nonLockedCount = 0;
+    for (const c of sorted) {
+      if (isLockedCand(c)) continue;
+      const csKey = `${c.charaId}:${c.style}`;
+      if (!bestPerCharStyle.has(csKey)) {
+        bestPerCharStyle.add(csKey);
+        filtered.push(c);
+        nonLockedCount++;
+        if (nonLockedCount >= 24) break;
+      }
+    }
+    candsByTrack.set(t, filtered);
+  }
+
+  type Squad = { items: Cand[]; score: number; ratingSum: number; charaKey: string };
+
+  function buildTrackSquads(track: TtTrack, sizes: number[], enforceDup: boolean): Squad[] {
+    const cands = candsByTrack.get(track) ?? [];
+    const locks = locksByTrack.get(track) ?? [];
+    const n = cands.length;
+    const rawSquads: Squad[] = [];
+
+    const matchesLocks = (items: Cand[]) =>
+      locks.every((lk) => {
+        const reqSt = styleToNum(lk.style);
+        return items.some((c) => c.veteranId === lk.veteranId && (reqSt === null || c.style === reqSt));
+      });
+
+    const pushIfValid = (items: Cand[]) => {
+      if (enforceDup && items.length === 3) {
+        if (items[0].style === items[1].style || items[0].style === items[2].style || items[1].style === items[2].style) {
+          return;
+        }
+      }
+      if (!matchesLocks(items)) return;
+      const stylesSet = new Set(items.map((x) => x.style));
+      const styleBonus = stylesSet.size === 3 ? 3000 : stylesSet.size === 2 ? 1000 : 0;
+      const sumPts = items.reduce((s, x) => s + x.avgPts, 0);
+      const maxPts = items.reduce((m, x) => Math.max(m, x.avgPts), 0);
+      const ratingSum = items.reduce((s, x) => s + x.rankScore, 0);
+      const missPenalty = (3 - items.length) * 50000;
+      const score = sumPts + maxPts * 0.1 + styleBonus + ratingSum * 0.14 - missPenalty;
+      const charaKey = items.map((x) => x.charaId).sort((a, b) => a - b).join(",");
+      rawSquads.push({ items, score, ratingSum, charaKey });
+    };
+
+    for (const sz of sizes) {
+      if (sz === 3 && n >= 3) {
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            if (cands[i].charaId === cands[j].charaId) continue;
+            for (let k = j + 1; k < n; k++) {
+              if (cands[k].charaId === cands[i].charaId || cands[k].charaId === cands[j].charaId) continue;
+              pushIfValid([cands[i], cands[j], cands[k]]);
+            }
+          }
+        }
+      } else if (sz === 2 && n >= 2) {
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            if (cands[i].charaId === cands[j].charaId) continue;
+            pushIfValid([cands[i], cands[j]]);
+          }
+        }
+      } else if (sz === 1 && n >= 1) {
+        for (let i = 0; i < n; i++) {
+          pushIfValid([cands[i]]);
+        }
+      } else if (sz === 0 && locks.length === 0) {
+        rawSquads.push({ items: [], score: -150000, ratingSum: 0, charaKey: "" });
+      }
+    }
+
+    rawSquads.sort((a, b) => b.score - a.score);
+    const seenKeys = new Set<string>();
+    const deduped: Squad[] = [];
+    for (const sq of rawSquads) {
+      if (!seenKeys.has(sq.charaKey)) {
+        seenKeys.add(sq.charaKey);
+        deduped.push(sq);
+        if (deduped.length >= 36) break;
+      }
+    }
+    return deduped;
+  }
+
+  function searchTeams(squadMap: Map<TtTrack, Squad[]>): SolvedFinalist[] {
+    const order = [...TT_TRACKS].sort((a, b) => (squadMap.get(a)?.length ?? 0) - (squadMap.get(b)?.length ?? 0));
+    const maxRem: number[] = new Array(6).fill(0);
+    for (let idx = 4; idx >= 0; idx--) {
+      const topScore = squadMap.get(order[idx])?.[0]?.score ?? 0;
+      maxRem[idx] = maxRem[idx + 1] + topScore;
+    }
+
+    const bestTeams: Array<{ score: number; picked: Map<TtTrack, Squad> }> = [];
+    const usedCharas = new Set<number>();
+    const current = new Map<TtTrack, Squad>();
+    let nodesVisited = 0;
+    const MAX_DFS_NODES = 2_000_000;
+
+    function dfs(idx: number, curScore: number) {
+      if (nodesVisited >= MAX_DFS_NODES) return;
+      nodesVisited++;
+      if (bestTeams.length >= 3 && curScore + maxRem[idx] <= bestTeams[bestTeams.length - 1].score) {
+        return;
+      }
+      if (idx === 5) {
+        bestTeams.push({ score: curScore, picked: new Map(current) });
+        bestTeams.sort((a, b) => b.score - a.score);
+        if (bestTeams.length > 3) bestTeams.length = 3;
+        return;
+      }
+      const track = order[idx];
+      const list = squadMap.get(track) ?? [];
+      for (const sq of list) {
+        if (sq.items.some((c) => usedCharas.has(c.charaId))) continue;
+        for (const c of sq.items) usedCharas.add(c.charaId);
+        current.set(track, sq);
+        dfs(idx + 1, curScore + sq.score);
+        current.delete(track);
+        for (const c of sq.items) usedCharas.delete(c.charaId);
+      }
+    }
+
+    dfs(0, 0);
+    return bestTeams.map((team) => {
+      let totalRating = 0;
+      const slots = {} as Record<TtTrack, SlotEntry[]>;
+      for (const t of TT_TRACKS) {
+        const sq = team.picked.get(t);
+        const items = sq?.items ?? [];
+        totalRating += sq?.ratingSum ?? 0;
+        let bestIdx = 0;
+        for (let i = 1; i < items.length; i++) {
+          if (items[i].avgPts > items[bestIdx].avgPts) bestIdx = i;
+        }
+        slots[t] = items.map((c, i) => ({
+          veteranId: c.veteranId,
+          style: STYLE_BY_NUM[c.style] ?? "pace",
+          isAce: i === bestIdx,
+        }));
+      }
+      return { totalRating, slots };
+    });
+  }
+
+  // Pass 1: Ideal full-size squads per track (respecting allowDupStyle)
+  const strictMap = new Map<TtTrack, Squad[]>();
+  for (const t of TT_TRACKS) {
+    const uniqChars = new Set((candsByTrack.get(t) ?? []).map((c) => c.charaId)).size;
+    const targetSize = Math.min(3, uniqChars);
+    let sqs = targetSize > 0 ? buildTrackSquads(t, [targetSize], !allowDupStyle) : buildTrackSquads(t, [0], false);
+    if (sqs.length === 0 && !allowDupStyle && targetSize > 0) {
+      sqs = buildTrackSquads(t, [targetSize], false);
+    }
+    if (sqs.length === 0) {
+      sqs = buildTrackSquads(t, [2, 1, 0], false);
+    }
+    strictMap.set(t, sqs);
+  }
+  const fullTeams = searchTeams(strictMap);
+  if (fullTeams.length > 0) return fullTeams;
+
+  // Pass 2: Small rosters where cross-track character bottlenecks require fewer than 3 runners on a track
+  const relaxedMap = new Map<TtTrack, Squad[]>();
+  for (const t of TT_TRACKS) {
+    relaxedMap.set(t, buildTrackSquads(t, [3, 2, 1, 0], false));
+  }
+  return searchTeams(relaxedMap);
 }
 
 export async function runWasmOptimizeTeam(
@@ -200,11 +476,12 @@ export async function runWasmOptimizeTeam(
     }),
   );
 
-  // Stage 1E: Pick top 3 15-Uma finalist lineups
+  // Stage 1E: Pick top 3 disjoint finalist lineups (handles shared bottlenecks & partial tracks cleanly)
   onProgress?.({ stage: 'verifying', label: 'Running final matches on top 3 teams…', pct: 78 });
-  const finalists = JSON.parse(
-    await workers[0].call('pick_finalists', { reqJson, r2ScoresJson: JSON.stringify(r2Scores) }),
-  );
+  const finalists = solveFinalistsFromR2(fullReq, r2Scores);
+  if (finalists.length === 0) {
+    throw new Error('Could not form any valid Team Trials lineup from this roster and locks.');
+  }
 
   // Stage 2: Verify all 3 finalists in parallel (with automatic post-verification [ACE] swap)
   let verifiedCount = 0;

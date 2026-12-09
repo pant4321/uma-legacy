@@ -109,10 +109,9 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    const remoteUrl = initialUrlParams.dataUrl ?? loadSavedDataUrl();
-    if (initialUrlParams.dataUrl) {
-      saveDataUrl(initialUrlParams.dataUrl);
-    }
+    const prevSavedUrl = loadSavedDataUrl();
+    const remoteUrl = initialUrlParams.dataUrl ?? prevSavedUrl;
+    const explicitNewDataUrl = Boolean(initialUrlParams.dataUrl && initialUrlParams.dataUrl !== prevSavedUrl);
 
     async function boot() {
       let hasCached = false;
@@ -125,7 +124,7 @@ export default function App() {
           hasCached = true;
         }
       } finally {
-        if (!cancelled && (!remoteUrl || hasCached)) {
+        if (!cancelled && (!remoteUrl || (hasCached && !explicitNewDataUrl))) {
           setReady(true);
         }
       }

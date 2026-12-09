@@ -718,7 +718,10 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Distinct Styles</span>
-              <strong className={styles.kpiVal}>{simResult.distinctStyles} / 15</strong>
+              <strong className={styles.kpiVal}>
+                {simResult.distinctStyles} /{" "}
+                {Object.values(simResult.tracks).reduce((s, tr) => s + (tr?.runners.length ?? 0), 0) || 15}
+              </strong>
             </div>
           </div>
 

@@ -1452,131 +1452,268 @@ pub fn pick_finalists(
     req: &OptimizeRequest,
     r2_scores: &[CandidateScore],
 ) -> Vec<FinalistTeam> {
+    type Cand<'a> = (&'a Veteran, i32, f64);
+    #[derive(Clone)]
+    struct Squad<'a> {
+        items: Vec<Cand<'a>>,
+        score: f64,
+        rating_sum: i32,
+        chara_key: Vec<i32>,
+    }
+
     let vet_map: HashMap<i32, &Veteran> = req.veterans.iter().map(|v| (v.id, v)).collect();
     let mut locks_by_track: HashMap<Track, Vec<&LockInput>> = HashMap::new();
     for lk in &req.locks {
         locks_by_track.entry(lk.track).or_default().push(lk);
     }
 
-    let mut by_track: HashMap<Track, Vec<(&Veteran, i32, f64)>> = HashMap::new();
+    let mut by_track: HashMap<Track, Vec<Cand<'_>>> = HashMap::new();
     for c in r2_scores {
         if let Some(&v) = vet_map.get(&c.veteran_id) {
             by_track.entry(c.track).or_default().push((v, c.style, c.avg_pts));
         }
     }
 
-    let mut track_squads: HashMap<Track, Vec<([(&Veteran, i32, f64); 3], f64, i32)>> = HashMap::new();
+    let mut cands_by_track: HashMap<Track, Vec<Cand<'_>>> = HashMap::new();
     for &track in &ALL_TRACKS {
-        let mut cands = by_track.remove(&track).unwrap_or_default();
-        cands.sort_by(|a, b| b.2.total_cmp(&a.2));
-        cands.truncate(22);
-
+        let mut raw = by_track.remove(&track).unwrap_or_default();
+        raw.sort_by(|a, b| b.2.total_cmp(&a.2));
         let locks = locks_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
-        let mut squads: Vec<([(&Veteran, i32, f64); 3], f64, i32)> = Vec::new();
-        let n = cands.len();
-        for i in 0..n {
-            for j in (i + 1)..n {
-                if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
-                for k in (j + 1)..n {
-                    if cands[k].0.chara_id == cands[i].0.chara_id || cands[k].0.chara_id == cands[j].0.chara_id { continue; }
-                    let tri = [cands[i], cands[j], cands[k]];
-                    if !req.allow_dup_style && (tri[0].1 == tri[1].1 || tri[0].1 == tri[2].1 || tri[1].1 == tri[2].1) {
-                        continue;
-                    }
-                    let mut ok_locks = true;
-                    for lk in locks {
-                        let req_st = lk.style.as_deref().and_then(style_from_str);
-                        if !tri.iter().any(|x| x.0.id == lk.veteran_id && req_st.map_or(true, |s| s == x.1)) {
-                            ok_locks = false;
-                            break;
-                        }
-                    }
-                    if !ok_locks { continue; }
-                    let mut styles_set = [false; 5];
-                    for x in &tri { styles_set[x.1 as usize] = true; }
-                    let n_st = styles_set.iter().filter(|&&b| b).count();
-                    let style_bonus = match n_st { 3 => 3000.0, 2 => 1000.0, _ => 0.0 };
-                    let rating_sum = tri[0].0.rank_score + tri[1].0.rank_score + tri[2].0.rank_score;
-                    let best_indiv = tri[0].2.max(tri[1].2).max(tri[2].2);
-                    let score = tri[0].2 + tri[1].2 + tri[2].2 + best_indiv * 0.10 + style_bonus + (rating_sum as f64) * 0.14;
-                    squads.push((tri, score, rating_sum));
+        let is_locked = |c: &Cand<'_>| -> bool {
+            locks.iter().any(|lk| {
+                lk.veteran_id == c.0.id
+                    && lk.style.as_deref().and_then(style_from_str).map_or(true, |s| s == c.1)
+            })
+        };
+
+        // Always keep locked entries first so locked runners outside top 24 are preserved
+        let mut best_cs: HashSet<(i32, i32)> = HashSet::new();
+        let mut filtered: Vec<Cand<'_>> = Vec::new();
+        for c in &raw {
+            if is_locked(c) {
+                best_cs.insert((c.0.chara_id, c.1));
+                filtered.push(*c);
+            }
+        }
+        let mut non_locked = 0usize;
+        for c in raw {
+            if is_locked(&c) {
+                continue;
+            }
+            if best_cs.insert((c.0.chara_id, c.1)) {
+                filtered.push(c);
+                non_locked += 1;
+                if non_locked >= 24 {
+                    break;
                 }
             }
         }
-        squads.sort_by(|a, b| b.1.total_cmp(&a.1));
-        squads.truncate(24);
-        track_squads.insert(track, squads);
+        cands_by_track.insert(track, filtered);
     }
 
-    let order = ALL_TRACKS;
-    let mut best_teams: Vec<(f64, Vec<(Track, [(&Veteran, i32, f64); 3])>)> = Vec::new();
-    let mut used_charas: HashSet<i32> = HashSet::new();
-    let mut current: Vec<(Track, [(&Veteran, i32, f64); 3])> = Vec::with_capacity(5);
-    let max_rem: Vec<f64> = (0..=5).map(|idx| {
-        order[idx..].iter().map(|t| track_squads[t].first().map(|s| s.1).unwrap_or(0.0)).sum()
-    }).collect();
+    let build_track_squads = |track: Track, sizes: &[usize], enforce_dup: bool| -> Vec<Squad<'_>> {
+        let cands = cands_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
+        let locks = locks_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
+        let n = cands.len();
+        let mut raw_squads: Vec<Squad<'_>> = Vec::new();
 
-    fn dfs<'a>(
-        idx: usize,
-        order: &[Track; 5],
-        track_squads: &HashMap<Track, Vec<([(&'a Veteran, i32, f64); 3], f64, i32)>>,
-        max_rem: &[f64],
-        used_charas: &mut HashSet<i32>,
-        current: &mut Vec<(Track, [(&'a Veteran, i32, f64); 3])>,
-        cur_score: f64,
-        best_teams: &mut Vec<(f64, Vec<(Track, [(&'a Veteran, i32, f64); 3])>)>,
-    ) {
-        if best_teams.len() >= 3 && cur_score + max_rem[idx] <= best_teams.last().unwrap().0 {
-            return;
-        }
-        if idx == 5 {
-            best_teams.push((cur_score, current.clone()));
-            best_teams.sort_by(|a, b| b.0.total_cmp(&a.0));
-            best_teams.truncate(3);
-            return;
-        }
-        let t = order[idx];
-        for (tri, sc, _rt) in &track_squads[&t] {
-            if used_charas.contains(&tri[0].0.chara_id)
-                || used_charas.contains(&tri[1].0.chara_id)
-                || used_charas.contains(&tri[2].0.chara_id)
+        let push_if_valid = |items: Vec<Cand<'_>>, out: &mut Vec<Squad<'_>>| {
+            if enforce_dup
+                && items.len() == 3
+                && (items[0].1 == items[1].1 || items[0].1 == items[2].1 || items[1].1 == items[2].1)
             {
-                continue;
+                return;
             }
-            used_charas.insert(tri[0].0.chara_id);
-            used_charas.insert(tri[1].0.chara_id);
-            used_charas.insert(tri[2].0.chara_id);
-            current.push((t, *tri));
-            dfs(idx + 1, order, track_squads, max_rem, used_charas, current, cur_score + sc, best_teams);
-            current.pop();
-            used_charas.remove(&tri[0].0.chara_id);
-            used_charas.remove(&tri[1].0.chara_id);
-            used_charas.remove(&tri[2].0.chara_id);
+            for lk in locks {
+                let req_st = lk.style.as_deref().and_then(style_from_str);
+                if !items.iter().any(|x| x.0.id == lk.veteran_id && req_st.map_or(true, |s| s == x.1)) {
+                    return;
+                }
+            }
+            let mut styles_set = [false; 5];
+            for x in &items {
+                styles_set[x.1 as usize] = true;
+            }
+            let n_st = styles_set.iter().filter(|&&b| b).count();
+            let style_bonus = match n_st {
+                3 => 3000.0,
+                2 => 1000.0,
+                _ => 0.0,
+            };
+            let rating_sum: i32 = items.iter().map(|x| x.0.rank_score).sum();
+            let sum_pts: f64 = items.iter().map(|x| x.2).sum();
+            let best_indiv = items.iter().map(|x| x.2).fold(0.0_f64, f64::max);
+            let miss_penalty = ((3 - items.len()) as f64) * 50000.0;
+            let score = sum_pts + best_indiv * 0.10 + style_bonus + (rating_sum as f64) * 0.14 - miss_penalty;
+            let mut chara_key: Vec<i32> = items.iter().map(|x| x.0.chara_id).collect();
+            chara_key.sort_unstable();
+            out.push(Squad { items, score, rating_sum, chara_key });
+        };
+
+        for &sz in sizes {
+            if sz == 3 && n >= 3 {
+                for i in 0..n {
+                    for j in (i + 1)..n {
+                        if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
+                        for k in (j + 1)..n {
+                            if cands[k].0.chara_id == cands[i].0.chara_id || cands[k].0.chara_id == cands[j].0.chara_id { continue; }
+                            push_if_valid(vec![cands[i], cands[j], cands[k]], &mut raw_squads);
+                        }
+                    }
+                }
+            } else if sz == 2 && n >= 2 {
+                for i in 0..n {
+                    for j in (i + 1)..n {
+                        if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
+                        push_if_valid(vec![cands[i], cands[j]], &mut raw_squads);
+                    }
+                }
+            } else if sz == 1 && n >= 1 {
+                for i in 0..n {
+                    push_if_valid(vec![cands[i]], &mut raw_squads);
+                }
+            } else if sz == 0 && locks.is_empty() {
+                raw_squads.push(Squad {
+                    items: Vec::new(),
+                    score: -150000.0,
+                    rating_sum: 0,
+                    chara_key: Vec::new(),
+                });
+            }
         }
+
+        raw_squads.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let mut seen_charas: HashSet<Vec<i32>> = HashSet::new();
+        let mut deduped = Vec::with_capacity(36);
+        for sq in raw_squads {
+            if seen_charas.insert(sq.chara_key.clone()) {
+                deduped.push(sq);
+                if deduped.len() >= 36 {
+                    break;
+                }
+            }
+        }
+        deduped
+    };
+
+    fn search_teams<'a>(squad_map: &HashMap<Track, Vec<Squad<'a>>>) -> Vec<FinalistTeam> {
+        let mut order = ALL_TRACKS;
+        order.sort_by_key(|t| squad_map.get(t).map(|v| v.len()).unwrap_or(0));
+        let mut max_rem = [0.0_f64; 6];
+        for idx in (0..5).rev() {
+            let top_sc = squad_map.get(&order[idx]).and_then(|v| v.first()).map(|s| s.score).unwrap_or(0.0);
+            max_rem[idx] = max_rem[idx + 1] + top_sc;
+        }
+
+        let mut best_teams: Vec<(f64, Vec<(Track, Squad<'a>)>)> = Vec::new();
+        let mut used_charas: HashSet<i32> = HashSet::new();
+        let mut current: Vec<(Track, Squad<'a>)> = Vec::with_capacity(5);
+        let mut nodes_visited: usize = 0;
+
+        fn dfs<'a>(
+            idx: usize,
+            order: &[Track; 5],
+            squad_map: &HashMap<Track, Vec<Squad<'a>>>,
+            max_rem: &[f64; 6],
+            used_charas: &mut HashSet<i32>,
+            current: &mut Vec<(Track, Squad<'a>)>,
+            cur_score: f64,
+            best_teams: &mut Vec<(f64, Vec<(Track, Squad<'a>)>)>,
+            nodes_visited: &mut usize,
+        ) {
+            if *nodes_visited >= 2_000_000 {
+                return;
+            }
+            *nodes_visited += 1;
+            if best_teams.len() >= 3 && cur_score + max_rem[idx] <= best_teams.last().unwrap().0 {
+                return;
+            }
+            if idx == 5 {
+                best_teams.push((cur_score, current.clone()));
+                best_teams.sort_by(|a, b| b.0.total_cmp(&a.0));
+                best_teams.truncate(3);
+                return;
+            }
+            let t = order[idx];
+            if let Some(list) = squad_map.get(&t) {
+                for sq in list {
+                    if sq.items.iter().any(|c| used_charas.contains(&c.0.chara_id)) {
+                        continue;
+                    }
+                    for c in &sq.items {
+                        used_charas.insert(c.0.chara_id);
+                    }
+                    current.push((t, sq.clone()));
+                    dfs(idx + 1, order, squad_map, max_rem, used_charas, current, cur_score + sq.score, best_teams, nodes_visited);
+                    current.pop();
+                    for c in &sq.items {
+                        used_charas.remove(&c.0.chara_id);
+                    }
+                }
+            }
+        }
+
+        dfs(0, &order, squad_map, &max_rem, &mut used_charas, &mut current, 0.0, &mut best_teams, &mut nodes_visited);
+
+        best_teams
+            .into_iter()
+            .map(|(_sc, team)| {
+                let mut total_rating = 0;
+                let mut slots_map = HashMap::new();
+                for (t, sq) in team {
+                    total_rating += sq.rating_sum;
+                    let ace_idx = (0..sq.items.len())
+                        .max_by(|&a, &b| sq.items[a].2.total_cmp(&sq.items[b].2))
+                        .unwrap_or(0);
+                    let slots = sq
+                        .items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| SlotInput {
+                            veteran_id: c.0.id,
+                            style: style_to_str(c.1).to_string(),
+                            is_ace: i == ace_idx,
+                        })
+                        .collect();
+                    slots_map.insert(t, slots);
+                }
+                FinalistTeam { total_rating, slots: slots_map }
+            })
+            .collect()
     }
 
-    dfs(0, &order, &track_squads, &max_rem, &mut used_charas, &mut current, 0.0, &mut best_teams);
+    // Pass 1: Ideal full-size squads per track
+    let mut strict_map: HashMap<Track, Vec<Squad<'_>>> = HashMap::new();
+    for &track in &ALL_TRACKS {
+        let uniq_chars: HashSet<i32> = cands_by_track
+            .get(&track)
+            .map(|v| v.iter().map(|c| c.0.chara_id).collect())
+            .unwrap_or_default();
+        let target_size = uniq_chars.len().min(3);
+        let mut sqs = if target_size > 0 {
+            build_track_squads(track, &[target_size], !req.allow_dup_style)
+        } else {
+            build_track_squads(track, &[0], false)
+        };
+        if sqs.is_empty() && !req.allow_dup_style && target_size > 0 {
+            sqs = build_track_squads(track, &[target_size], false);
+        }
+        if sqs.is_empty() {
+            sqs = build_track_squads(track, &[2, 1, 0], false);
+        }
+        strict_map.insert(track, sqs);
+    }
+    let full_teams = search_teams(&strict_map);
+    if !full_teams.is_empty() {
+        return full_teams;
+    }
 
-    best_teams
-        .into_iter()
-        .map(|(_sc, team)| {
-            let mut total_rating = 0;
-            let mut slots_map = HashMap::new();
-            for (t, tri) in team {
-                total_rating += tri[0].0.rank_score + tri[1].0.rank_score + tri[2].0.rank_score;
-                let ace_idx = (0..3).max_by(|&a, &b| tri[a].2.total_cmp(&tri[b].2)).unwrap_or(0);
-                let slots = (0..3)
-                    .map(|i| SlotInput {
-                        veteran_id: tri[i].0.id,
-                        style: style_to_str(tri[i].1).to_string(),
-                        is_ace: i == ace_idx,
-                    })
-                    .collect();
-                slots_map.insert(t, slots);
-            }
-            FinalistTeam { total_rating, slots: slots_map }
-        })
-        .collect()
+    // Pass 2: Relaxed sizes for small rosters with cross-track bottlenecks
+    let mut relaxed_map: HashMap<Track, Vec<Squad<'_>>> = HashMap::new();
+    for &track in &ALL_TRACKS {
+        relaxed_map.insert(track, build_track_squads(track, &[3, 2, 1, 0], false));
+    }
+    search_teams(&relaxed_map)
 }
 
 pub fn verify_finalist_with_auto_ace(
