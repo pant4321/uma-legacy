@@ -563,13 +563,15 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             min={0}
             max={100}
             step={1}
-            value={supportBonusPct}
+            placeholder="0"
+            value={supportBonusPct === 0 ? "" : supportBonusPct}
             onChange={(e) => {
-              const nextVal = Math.max(0, Number(e.target.value) || 0);
-              saveSupportBonus(nextVal);
+              const raw = e.target.value.trim();
+              const parsed = raw === "" ? 0 : Math.min(100, Math.max(0, Number(raw) || 0));
+              saveSupportBonus(parsed);
               onConfigChange((prev) => ({
                 ...prev,
-                supportBonusPct: nextVal,
+                supportBonusPct: parsed,
               }));
             }}
             className={styles.numInput}
