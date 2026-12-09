@@ -1325,6 +1325,50 @@ pub fn plan_round1(
             }
         }
 
+        // Fallback to B (6) or C (5) aptitude when a track has fewer than 6 distinct A/S characters
+        let mut uniq_charas: HashSet<i32> = jobs
+            .iter()
+            .filter(|j| j.track == track)
+            .filter_map(|j| req.veterans.iter().find(|v| v.id == j.veteran_id).map(|v| v.chara_id))
+            .collect();
+        let mut covered_cs: HashSet<(i32, i32)> = jobs
+            .iter()
+            .filter(|j| j.track == track)
+            .filter_map(|j| req.veterans.iter().find(|v| v.id == j.veteran_id).map(|v| (v.chara_id, j.style)))
+            .collect();
+
+        for (min_apt, target_chars, per_cs_limit) in [(6i32, 6usize, 2usize), (5i32, 4usize, 1usize)] {
+            if uniq_charas.len() >= target_chars {
+                break;
+            }
+            for st in 1..=4 {
+                let mut by_chara: HashMap<i32, Vec<&Veteran>> = HashMap::new();
+                for v in &req.veterans {
+                    if exclude.contains(&v.id) { continue; }
+                    if covered_cs.contains(&(v.chara_id, st)) { continue; }
+                    if track.surface_apt(&v.aptitudes) < min_apt
+                        || track.dist_apt(&v.aptitudes) < min_apt
+                        || style_apt(st, &v.aptitudes) < min_apt
+                    {
+                        continue;
+                    }
+                    by_chara.entry(v.chara_id).or_default().push(v);
+                }
+                for (cid, mut list) in by_chara {
+                    list.sort_by_key(|v| std::cmp::Reverse(v.rank_score));
+                    for v in list.into_iter().take(per_cs_limit) {
+                        if pool_set.insert((v.id, st)) {
+                            let job = CandidateJob { track, veteran_id: v.id, style: st };
+                            locked_keys.push(job);
+                            jobs.push(job);
+                        }
+                    }
+                    uniq_charas.insert(cid);
+                    covered_cs.insert((cid, st));
+                }
+            }
+        }
+
         if let Some(lks) = locks_by_track.get(&track) {
             for lk in lks {
                 if let Some(v) = req.veterans.iter().find(|x| x.id == lk.veteran_id) {

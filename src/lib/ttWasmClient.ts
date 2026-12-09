@@ -376,6 +376,131 @@ export function solveFinalistsFromR2(
   return searchTeams(relaxedMap);
 }
 
+type JobEntry = { track: TtTrack; veteranId: number; style: number };
+
+type AptSet = {
+  turf?: number;
+  dirt?: number;
+  short?: number;
+  mile?: number;
+  middle?: number;
+  long?: number;
+  nige?: number;
+  senko?: number;
+  sashi?: number;
+  oikomi?: number;
+};
+
+function trackSurfaceApt(track: TtTrack, a?: AptSet): number {
+  if (!a) return 0;
+  return track === "dirt" ? (a.dirt ?? 0) : (a.turf ?? 0);
+}
+
+function trackDistApt(track: TtTrack, a?: AptSet): number {
+  if (!a) return 0;
+  switch (track) {
+    case "sprint":
+      return a.short ?? 0;
+    case "medium":
+      return a.middle ?? 0;
+    case "long":
+      return a.long ?? 0;
+    case "mile":
+    case "dirt":
+      return a.mile ?? 0;
+  }
+}
+
+function candStyleApt(style: number, a?: AptSet): number {
+  if (!a) return 0;
+  switch (style) {
+    case 1:
+      return a.nige ?? 0;
+    case 2:
+      return a.senko ?? 0;
+    case 3:
+      return a.sashi ?? 0;
+    case 4:
+      return a.oikomi ?? 0;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * When a track has fewer than 6 distinct A/S characters (such as small rosters or shared Dirt/Sprint
+ * bottlenecks), add top B-aptitude (and C-aptitude if <4) fallback jobs so the simulator can fill
+ * all 15 slots instead of leaving a slot empty. Tracks with >=6 A/S characters are untouched.
+ */
+export function augmentFallbackR1Jobs(
+  req: {
+    veterans: Array<{ id: number; charaId: number; rankScore: number; aptitudes?: AptSet }>;
+    excludeVeteranIds?: number[];
+  },
+  baseJobs: JobEntry[],
+): { jobs: JobEntry[]; fallbackJobs: JobEntry[] } {
+  const vetMap = new Map(req.veterans.map((v) => [v.id, v]));
+  const exclude = new Set(req.excludeVeteranIds ?? []);
+  const out = [...baseJobs];
+  const fallbackJobs: JobEntry[] = [];
+
+  for (const track of TT_TRACKS) {
+    const existingKeys = new Set<string>();
+    const coveredCharStyle = new Set<string>();
+    const charas = new Set<number>();
+
+    for (const j of out) {
+      if (j.track !== track) continue;
+      existingKeys.add(`${j.veteranId}:${j.style}`);
+      const v = vetMap.get(j.veteranId);
+      if (v) {
+        charas.add(v.charaId);
+        coveredCharStyle.add(`${v.charaId}:${j.style}`);
+      }
+    }
+
+    const addPass = (minApt: number, targetCharCount: number, perCharStyleLimit: number) => {
+      if (charas.size >= targetCharCount) return;
+      for (const style of [1, 2, 3, 4]) {
+        const byChara = new Map<number, typeof req.veterans>();
+        for (const v of req.veterans) {
+          if (exclude.has(v.id)) continue;
+          if (coveredCharStyle.has(`${v.charaId}:${style}`)) continue;
+          if (
+            trackSurfaceApt(track, v.aptitudes) < minApt ||
+            trackDistApt(track, v.aptitudes) < minApt ||
+            candStyleApt(style, v.aptitudes) < minApt
+          ) {
+            continue;
+          }
+          const arr = byChara.get(v.charaId) ?? [];
+          arr.push(v);
+          byChara.set(v.charaId, arr);
+        }
+        for (const [cid, list] of byChara) {
+          list.sort((a, b) => b.rankScore - a.rankScore);
+          for (const v of list.slice(0, perCharStyleLimit)) {
+            const key = `${v.id}:${style}`;
+            if (!existingKeys.has(key)) {
+              existingKeys.add(key);
+              const job: JobEntry = { track, veteranId: v.id, style };
+              out.push(job);
+              fallbackJobs.push(job);
+            }
+          }
+          charas.add(cid);
+          coveredCharStyle.add(`${cid}:${style}`);
+        }
+      }
+    };
+
+    addPass(6, 6, 2);
+    addPass(5, 4, 1);
+  }
+
+  return { jobs: out, fallbackJobs };
+}
+
 export async function runWasmOptimizeTeam(
   req: {
     veterans: any[];
@@ -407,12 +532,14 @@ export async function runWasmOptimizeTeam(
   const reqJson = JSON.stringify(fullReq);
   const vetsJson = JSON.stringify(fullReq.veterans);
 
-  // Stage 1A: Balanced Pareto frontier
+  // Stage 1A: Balanced Pareto frontier (+ B/C fallback on bottlenecked tracks with <6 A/S characters)
   onProgress?.({ stage: 'round1', label: 'Round 1: Testing all eligible runners…', pct: 12 });
   const r1Plan = JSON.parse(await workers[0].call('plan_round1', { reqJson }));
+  const augmented = augmentFallbackR1Jobs(fullReq, r1Plan.jobs);
+  const r1Jobs = augmented.jobs;
 
   // Stage 1B: Round 1 (4 seeds) across all workers in parallel
-  const r1Shards = shardJobs(r1Plan.jobs, workers.length * 2);
+  const r1Shards = shardJobs(r1Jobs, workers.length * 2);
   let r1Done = 0;
   const r1Scores: any[] = [];
   let r1Cursor = 0;
@@ -433,18 +560,19 @@ export async function runWasmOptimizeTeam(
         );
         r1Scores.push(...out);
         r1Done += shard.length;
-        const pct = 12 + Math.round((r1Done / Math.max(1, r1Plan.jobs.length)) * 28);
-        onProgress?.({ stage: 'round1', label: `Round 1: Tested ${r1Done}/${r1Plan.jobs.length} runners`, pct });
+        const pct = 12 + Math.round((r1Done / Math.max(1, r1Jobs.length)) * 28);
+        onProgress?.({ stage: 'round1', label: `Round 1: Tested ${r1Done}/${r1Jobs.length} runners`, pct });
       }
     }),
   );
 
-  // Stage 1C: Select top 6 per (track, style) + locks
+  // Stage 1C: Select top 6 per (track, style) + locks (+ bottleneck fallback candidates)
+  const protectedKeys = [...(r1Plan.lockedKeys ?? []), ...augmented.fallbackJobs];
   const r2Jobs = JSON.parse(
     await workers[0].call('plan_round2', {
       veteransJson: vetsJson,
       r1ScoresJson: JSON.stringify(r1Scores),
-      lockedKeysJson: JSON.stringify(r1Plan.lockedKeys),
+      lockedKeysJson: JSON.stringify(protectedKeys),
     }),
   );
 

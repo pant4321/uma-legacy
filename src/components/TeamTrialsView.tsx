@@ -182,22 +182,35 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     const map = {} as Record<TtTrack, CandidateOption[]>;
     for (const track of TT_TRACKS) {
       const list: CandidateOption[] = [];
-      for (const v of veterans) {
-        const surfVal = track === "dirt" ? v.aptitudes.dirt : v.aptitudes.turf;
-        const distVal = v.aptitudes[DIST_APT_KEY[track]];
-        if (surfVal < 7 || distVal < 7) continue;
-        for (const style of TT_STYLES) {
-          const styleVal = v.aptitudes[STYLE_APT_KEY[style]];
-          if (styleVal < 7) continue;
-          list.push({
-            veteran: v,
-            style,
-            surfaceApt: APTITUDE_LETTERS[surfVal] ?? "?",
-            distApt: APTITUDE_LETTERS[distVal] ?? "?",
-            styleApt: APTITUDE_LETTERS[styleVal] ?? "?",
-          });
+      const seen = new Set<string>();
+      const charas = new Set<number>();
+
+      const collect = (minApt: number) => {
+        for (const v of veterans) {
+          const surfVal = track === "dirt" ? v.aptitudes.dirt : v.aptitudes.turf;
+          const distVal = v.aptitudes[DIST_APT_KEY[track]];
+          if (surfVal < minApt || distVal < minApt) continue;
+          for (const style of TT_STYLES) {
+            const styleVal = v.aptitudes[STYLE_APT_KEY[style]];
+            if (styleVal < minApt) continue;
+            const key = `${v.id}:${style}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            charas.add(v.charaId);
+            list.push({
+              veteran: v,
+              style,
+              surfaceApt: APTITUDE_LETTERS[surfVal] ?? "?",
+              distApt: APTITUDE_LETTERS[distVal] ?? "?",
+              styleApt: APTITUDE_LETTERS[styleVal] ?? "?",
+            });
+          }
         }
-      }
+      };
+
+      collect(7);
+      if (charas.size < 6) collect(6);
+      if (charas.size < 4) collect(5);
       list.sort((a, b) => b.veteran.rankScore - a.veteran.rankScore);
       map[track] = list;
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { solveFinalistsFromR2, type CandidateScoreItem } from "./ttWasmClient";
+import { augmentFallbackR1Jobs, solveFinalistsFromR2, type CandidateScoreItem } from "./ttWasmClient";
 
 describe("solveFinalistsFromR2", () => {
   it("solves shared-character bottlenecks across tracks even when top-24 combos collide", () => {
@@ -135,5 +135,54 @@ describe("solveFinalistsFromR2", () => {
     );
     expect(solved.length).toBeGreaterThan(0);
     expect(solved[0].slots.sprint.some((s) => s.veteranId === lockedId && s.style === "pace")).toBe(true);
+  });
+});
+
+describe("augmentFallbackR1Jobs", () => {
+  it("adds B-aptitude candidates only on bottlenecked tracks (<6 A/S chars) and ignores tracks with >=6 chars", () => {
+    const makeApt = (over: Partial<Record<string, number>> = {}) => ({
+      turf: 7,
+      dirt: 1,
+      short: 1,
+      mile: 7,
+      middle: 7,
+      long: 7,
+      nige: 7,
+      senko: 7,
+      sashi: 7,
+      oikomi: 7,
+      ...over,
+    });
+    const veterans = [
+      // 3 A/S Sprint chars
+      { id: 1, charaId: 1041, rankScore: 18000, aptitudes: makeApt({ short: 7 }) },
+      { id: 2, charaId: 1010, rankScore: 18000, aptitudes: makeApt({ short: 7, dirt: 7 }) },
+      { id: 3, charaId: 1061, rankScore: 17200, aptitudes: makeApt({ short: 7 }) },
+      // B-short Maruzensky (should be added to sprint fallback)
+      { id: 4, charaId: 1004, rankScore: 17400, aptitudes: makeApt({ short: 6 }) },
+      // 6 A/S Mile chars + 1 B-mile extra char (mile should NOT get B fallback)
+      { id: 10, charaId: 2001, rankScore: 18000, aptitudes: makeApt() },
+      { id: 11, charaId: 2002, rankScore: 18000, aptitudes: makeApt() },
+      { id: 12, charaId: 2003, rankScore: 18000, aptitudes: makeApt() },
+      { id: 13, charaId: 2004, rankScore: 18000, aptitudes: makeApt() },
+      { id: 14, charaId: 2005, rankScore: 18000, aptitudes: makeApt() },
+      { id: 15, charaId: 2006, rankScore: 18000, aptitudes: makeApt() },
+      { id: 16, charaId: 2007, rankScore: 19000, aptitudes: makeApt({ mile: 6 }) },
+    ];
+    const baseJobs = [
+      { track: "sprint" as const, veteranId: 1, style: 1 },
+      { track: "sprint" as const, veteranId: 2, style: 2 },
+      { track: "sprint" as const, veteranId: 3, style: 3 },
+      { track: "mile" as const, veteranId: 10, style: 1 },
+      { track: "mile" as const, veteranId: 11, style: 1 },
+      { track: "mile" as const, veteranId: 12, style: 2 },
+      { track: "mile" as const, veteranId: 13, style: 2 },
+      { track: "mile" as const, veteranId: 14, style: 3 },
+      { track: "mile" as const, veteranId: 15, style: 4 },
+    ];
+
+    const { jobs, fallbackJobs } = augmentFallbackR1Jobs({ veterans }, baseJobs);
+    expect(fallbackJobs.some((j) => j.track === "sprint" && j.veteranId === 4)).toBe(true);
+    expect(jobs.some((j) => j.track === "mile" && j.veteranId === 16)).toBe(false);
   });
 });
