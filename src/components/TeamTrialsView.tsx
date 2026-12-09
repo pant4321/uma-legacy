@@ -154,7 +154,6 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   });
 
   const runSeqRef = useRef(0);
-  const autoStartedRosterRef = useRef<string | null>(null);
 
   const vetById = useMemo(() => new Map(veterans.map((v) => [v.id, v])), [veterans]);
 
@@ -162,6 +161,8 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     () => `${veterans.length}:${veterans[0]?.id ?? 0}:${veterans[veterans.length - 1]?.id ?? 0}`,
     [veterans],
   );
+
+  const prevRosterKeyRef = useRef(rosterKey);
 
   const currentConfigKey = useMemo(
     () =>
@@ -312,21 +313,20 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     }
   }
 
-  // Auto-run optimization on mount / roster change (debounced past React StrictMode double-mount)
+  // Clear prior simulated lineup if the underlying roster dump changes
   useEffect(() => {
-    if (veterans.length === 0) return;
-    if (autoStartedRosterRef.current === rosterKey) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      autoStartedRosterRef.current = rosterKey;
-      void executeOptimize();
-    }, 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [rosterKey, veterans.length]);
+    if (prevRosterKeyRef.current !== rosterKey) {
+      prevRosterKeyRef.current = rosterKey;
+      runSeqRef.current += 1;
+      setSimState({
+        loading: false,
+        progress: null,
+        result: null,
+        requestKey: null,
+        error: null,
+      });
+    }
+  }, [rosterKey]);
 
   function toggleExpand(key: string) {
     setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -752,9 +752,17 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
           </div>
         </>
       ) : !simState.loading ? (
-        <p className={styles.emptyCol}>
-          Click <strong>Optimize Team</strong> to run the local frame-exact WASM simulator.
-        </p>
+        <div className={styles.emptyCol}>
+          Click <strong>Optimize Team</strong> above (or here) to run the local frame-exact WASM simulator.{" "}
+          <button
+            type="button"
+            className={styles.simBtn}
+            disabled={veterans.length === 0}
+            onClick={() => void executeOptimize()}
+          >
+            Optimize Team
+          </button>
+        </div>
       ) : null}
     </section>
   );
