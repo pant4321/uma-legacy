@@ -19,7 +19,7 @@ class WorkerHandle {
       if (!p) return;
       this.pending.delete(id);
       if (ok) p.resolve(result);
-      else p.reject(new Error(error || 'WASM worker error'));
+      else p.reject(new Error(error || 'Race simulation error'));
     };
     this.worker.onerror = (ev) => {
       for (const [, p] of this.pending) p.reject(new Error(ev.message || 'Worker crashed'));
@@ -53,7 +53,7 @@ async function ensureGzipBytes(raw: Uint8Array): Promise<Uint8Array> {
   }
   // Browsers transparently gunzip responses served with Content-Encoding: gzip (e.g. vite preview)
   if (typeof CompressionStream === 'undefined') {
-    throw new Error('Simulator data was auto-decompressed by server and CompressionStream is unavailable');
+    throw new Error('Unable to decode race data in this browser');
   }
   const copy = new Uint8Array(raw.byteLength);
   copy.set(raw);
@@ -65,13 +65,13 @@ async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHan
   if (!poolPromise) {
     let createdWorkers: WorkerHandle[] = [];
     poolPromise = (async () => {
-      onProgress?.({ stage: 'loading', label: 'Loading local race simulator (~3 MB, cached)...', pct: 5 });
+      onProgress?.({ stage: 'loading', label: 'Loading race data (~3 MB, first run only)…', pct: 5 });
       const wasmJsUrl = assetUrl('wasm/uma_tt_sim_wasm.js');
       const wasmBgUrl = assetUrl('wasm/uma_tt_sim_wasm_bg.wasm');
       const dataUrl = assetUrl('wasm/tt_sim_data.bin.gz');
 
       const resp = await fetch(dataUrl);
-      if (!resp.ok) throw new Error(`Failed to fetch simulator data (${resp.status})`);
+      if (!resp.ok) throw new Error(`Failed to fetch race data (${resp.status})`);
       const dataBytes = await ensureGzipBytes(new Uint8Array(await resp.arrayBuffer()));
 
       const hw = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
@@ -132,7 +132,7 @@ export async function runWasmOptimizeTeam(
   const vetsJson = JSON.stringify(fullReq.veterans);
 
   // Stage 1A: Balanced Pareto frontier
-  onProgress?.({ stage: 'round1', label: 'Round 1: Screening all Pareto candidates...', pct: 12 });
+  onProgress?.({ stage: 'round1', label: 'Round 1: Testing all eligible runners…', pct: 12 });
   const r1Plan = JSON.parse(await workers[0].call('plan_round1', { reqJson }));
 
   // Stage 1B: Round 1 (4 seeds) across all workers in parallel
@@ -158,7 +158,7 @@ export async function runWasmOptimizeTeam(
         r1Scores.push(...out);
         r1Done += shard.length;
         const pct = 12 + Math.round((r1Done / Math.max(1, r1Plan.jobs.length)) * 28);
-        onProgress?.({ stage: 'round1', label: `Round 1: Screened ${r1Done}/${r1Plan.jobs.length} candidates`, pct });
+        onProgress?.({ stage: 'round1', label: `Round 1: Tested ${r1Done}/${r1Plan.jobs.length} runners`, pct });
       }
     }),
   );
@@ -195,13 +195,13 @@ export async function runWasmOptimizeTeam(
         r2Scores.push(...out);
         r2Done += shard.length;
         const pct = 40 + Math.round((r2Done / Math.max(1, r2Jobs.length)) * 35);
-        onProgress?.({ stage: 'round2', label: `Round 2: Deep-simmed ${r2Done}/${r2Jobs.length} finalists`, pct });
+        onProgress?.({ stage: 'round2', label: `Round 2: Testing top ${r2Done}/${r2Jobs.length} contenders`, pct });
       }
     }),
   );
 
   // Stage 1E: Pick top 3 15-Uma finalist lineups
-  onProgress?.({ stage: 'verifying', label: 'Verifying top 3 full 15-Uma lineups (50 matches each)...', pct: 78 });
+  onProgress?.({ stage: 'verifying', label: 'Running final matches on top 3 teams…', pct: 78 });
   const finalists = JSON.parse(
     await workers[0].call('pick_finalists', { reqJson, r2ScoresJson: JSON.stringify(r2Scores) }),
   );
@@ -223,7 +223,7 @@ export async function runWasmOptimizeTeam(
       verifiedCount++;
       onProgress?.({
         stage: 'verifying',
-        label: `Verified ${verifiedCount}/${finalists.length} finalist teams`,
+        label: `Scored ${verifiedCount}/${finalists.length} finalist teams`,
         pct: 78 + Math.round((verifiedCount / Math.max(1, finalists.length)) * 20),
       });
       return res;

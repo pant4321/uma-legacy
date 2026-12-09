@@ -223,7 +223,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     setSimState((prev) => ({
       ...prev,
       loading: true,
-      progress: { stage: "loading", label: "Preparing local WASM simulator…", pct: 3 },
+      progress: { stage: "loading", label: "Starting Team Trials race simulation…", pct: 3 },
       error: null,
     }));
 
@@ -258,7 +258,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         ...prev,
         loading: false,
         progress: null,
-        error: err instanceof Error ? err.message : "Local WASM simulation failed.",
+        error: err instanceof Error ? err.message : "Could not run Team Trials simulation.",
       }));
     }
   }
@@ -281,7 +281,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     setSimState((prev) => ({
       ...prev,
       loading: true,
-      progress: { stage: "verifying", label: "Scoring 50 simulated 12-runner matches…", pct: 60 },
+      progress: { stage: "verifying", label: "Scoring custom lineup across 50 matches…", pct: 60 },
       error: null,
     }));
 
@@ -527,6 +527,11 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
                 key={m}
                 type="button"
                 className={`${styles.segBtn} ${mode === m ? styles.segOn : ""}`}
+                title={
+                  m === "expected"
+                    ? "Picks the 15-Uma team with the highest average match score"
+                    : "Picks the 15-Uma team with the highest top-10% high-roll score"
+                }
                 onClick={() => onConfigChange((prev) => ({ ...prev, mode: m }))}
               >
                 {lbl}
@@ -666,7 +671,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
 
       {simState.error ? (
         <div className={styles.unknownBanner}>
-          <strong>Simulator error:</strong> {simState.error}
+          <strong>Something went wrong:</strong> {simState.error}
         </div>
       ) : null}
 
@@ -754,7 +759,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         </>
       ) : !simState.loading ? (
         <div className={styles.emptyCol}>
-          Click <strong>Optimize Team</strong> above (or here) to run the local frame-exact WASM simulator.{" "}
+          Pick your settings above, then click <strong>Optimize Team</strong> to find your best 15-Uma lineup.{" "}
           <button
             type="button"
             className={styles.simBtn}
