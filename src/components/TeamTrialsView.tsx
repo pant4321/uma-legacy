@@ -644,8 +644,6 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             Clear Locks ({locks.length})
           </button>
         ) : null}
-
-        <span className={styles.calBadge}>Local WASM Simulator</span>
       </div>
 
       {simState.loading && simState.progress ? (
