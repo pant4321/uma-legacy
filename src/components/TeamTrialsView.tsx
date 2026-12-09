@@ -11,6 +11,12 @@ import {
 } from "../lib/teamTrials";
 import { compactVeteransForSim, type SimMood, type SimRunnerStats, type TeamSimResponse } from "../lib/ttSim";
 import {
+  buildTtConfigKey,
+  buildTtSlotsKey,
+  slotsFromSimResponse,
+  TeamResultCache,
+} from "../lib/ttTeamCache";
+import {
   runWasmOptimizeTeam,
   runWasmScoreTeam,
   type SimProgress,
@@ -154,6 +160,8 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   });
 
   const runSeqRef = useRef(0);
+  const optCacheRef = useRef(new TeamResultCache());
+  const scoreCacheRef = useRef(new TeamResultCache());
 
   const vetById = useMemo(() => new Map(veterans.map((v) => [v.id, v])), [veterans]);
 
@@ -166,8 +174,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
 
   const currentConfigKey = useMemo(
     () =>
-      JSON.stringify({
-        rosterKey,
+      buildTtConfigKey(rosterKey, {
         mode,
         supportBonusPct,
         oppMargin,
@@ -223,15 +230,18 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   async function executeOptimize(overrideConfig?: TtUiConfig) {
     const cfg = overrideConfig ?? config;
     const seq = ++runSeqRef.current;
-    const reqKey = JSON.stringify({
-      rosterKey,
-      mode: cfg.mode,
-      supportBonusPct: cfg.supportBonusPct,
-      oppMargin: cfg.oppMargin,
-      allowDupStyle: cfg.allowDupStyle,
-      mood: cfg.mood,
-      locks: cfg.locks,
-    });
+    const reqKey = buildTtConfigKey(rosterKey, cfg);
+    const cached = optCacheRef.current.get(reqKey);
+    if (cached) {
+      setSimState({
+        loading: false,
+        progress: null,
+        result: cached,
+        requestKey: reqKey,
+        error: null,
+      });
+      return;
+    }
 
     setSimState((prev) => ({
       ...prev,
@@ -258,6 +268,11 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         },
       );
       if (runSeqRef.current !== seq) return;
+      optCacheRef.current.set(reqKey, res);
+      scoreCacheRef.current.set(
+        buildTtSlotsKey(rosterKey, cfg, slotsFromSimResponse(res)),
+        res,
+      );
       setSimState({
         loading: false,
         progress: null,
@@ -281,15 +296,19 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     nextConfig: TtUiConfig,
   ) {
     const seq = ++runSeqRef.current;
-    const reqKey = JSON.stringify({
-      rosterKey,
-      mode: nextConfig.mode,
-      supportBonusPct: nextConfig.supportBonusPct,
-      oppMargin: nextConfig.oppMargin,
-      allowDupStyle: nextConfig.allowDupStyle,
-      mood: nextConfig.mood,
-      locks: nextConfig.locks,
-    });
+    const reqKey = buildTtConfigKey(rosterKey, nextConfig);
+    const scoreKey = buildTtSlotsKey(rosterKey, nextConfig, slots);
+    const cached = scoreCacheRef.current.get(scoreKey);
+    if (cached) {
+      setSimState({
+        loading: false,
+        progress: null,
+        result: cached,
+        requestKey: reqKey,
+        error: null,
+      });
+      return;
+    }
 
     setSimState((prev) => ({
       ...prev,
@@ -308,6 +327,11 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         mood: nextConfig.mood,
       });
       if (runSeqRef.current !== seq) return;
+      scoreCacheRef.current.set(scoreKey, res);
+      scoreCacheRef.current.set(
+        buildTtSlotsKey(rosterKey, nextConfig, slotsFromSimResponse(res)),
+        res,
+      );
       setSimState({
         loading: false,
         progress: null,
@@ -326,11 +350,13 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     }
   }
 
-  // Clear prior simulated lineup if the underlying roster dump changes
+  // Clear prior simulated lineup and caches if the underlying roster dump changes
   useEffect(() => {
     if (prevRosterKeyRef.current !== rosterKey) {
       prevRosterKeyRef.current = rosterKey;
       runSeqRef.current += 1;
+      optCacheRef.current.clear();
+      scoreCacheRef.current.clear();
       setSimState({
         loading: false,
         progress: null,
@@ -346,25 +372,66 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   }
 
   function currentSlotsRecord() {
-    const out: Record<string, Array<{ veteranId: number; style: string; isAce: boolean }>> = {};
-    for (const t of TT_TRACKS) {
-      const tr = simResult?.tracks[t];
-      out[t] = (tr?.runners ?? []).map((r) => ({
-        veteranId: r.id,
-        style: r.style,
-        isAce: r.isAce,
-      }));
+    return simResult ? slotsFromSimResponse(simResult) : {};
+  }
+
+  function handleClearAllSwaps() {
+    const nextConfig: TtUiConfig = { ...config, locks: [] };
+    onConfigChange(nextConfig);
+    const baseKey = buildTtConfigKey(rosterKey, nextConfig);
+    const cachedBase = optCacheRef.current.get(baseKey);
+    if (cachedBase) {
+      runSeqRef.current += 1;
+      setSimState({
+        loading: false,
+        progress: null,
+        result: cachedBase,
+        requestKey: baseKey,
+        error: null,
+      });
     }
-    return out;
   }
 
   function handleSwapLock(track: TtTrack, oldVetId: number, idx: number, encodedVal: string) {
     if (!encodedVal) {
-      const nextConfig: TtUiConfig = {
-        ...config,
-        locks: config.locks.filter((l) => !(l.track === track && l.veteranId === oldVetId)),
-      };
+      const nextLocks = config.locks.filter((l) => !(l.track === track && l.veteranId === oldVetId));
+      const nextConfig: TtUiConfig = { ...config, locks: nextLocks };
       onConfigChange(nextConfig);
+
+      const baseKey = buildTtConfigKey(rosterKey, { ...nextConfig, locks: [] });
+      const cachedBase = optCacheRef.current.get(baseKey);
+      if (nextLocks.length === 0 && cachedBase) {
+        runSeqRef.current += 1;
+        setSimState({
+          loading: false,
+          progress: null,
+          result: cachedBase,
+          requestKey: baseKey,
+          error: null,
+        });
+        return;
+      }
+
+      const baseRunner = cachedBase?.tracks[track]?.runners[idx];
+      if (simResult && baseRunner) {
+        const slots = currentSlotsRecord();
+        const usedElsewhere = TT_TRACKS.some(
+          (t) => t !== track && (slots[t] ?? []).some((s) => vetById.get(s.veteranId)?.charaId === baseRunner.charaId),
+        );
+        const trackSlots = slots[track] ?? [];
+        const dupOnTrack = trackSlots.some(
+          (s, i) => i !== idx && vetById.get(s.veteranId)?.charaId === baseRunner.charaId,
+        );
+        if (!usedElsewhere && !dupOnTrack && trackSlots[idx]) {
+          trackSlots[idx] = {
+            veteranId: baseRunner.id,
+            style: baseRunner.style,
+            isAce: trackSlots[idx].isAce,
+          };
+          slots[track] = trackSlots;
+          void executeScoreSlots(slots, nextConfig);
+        }
+      }
       return;
     }
     const [idStr, styleStr] = encodedVal.split(":");
@@ -425,7 +492,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
           </span>
           <div className={styles.badges}>
             {runner.isAce ? <span className={styles.aceBadge}>★ ACE</span> : null}
-            {isLocked ? <span className={styles.lockBadge}>LOCKED</span> : null}
+            {isLocked ? <span className={styles.lockBadge}>SWAPPED</span> : null}
           </div>
         </div>
 
@@ -492,7 +559,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             disabled={simState.loading}
             onChange={(e) => handleSwapLock(track, runner.id, idx, e.target.value)}
           >
-            <option value="">{isLocked ? "Unlock" : "Swap / Lock…"}</option>
+            <option value="">{isLocked ? "Clear swap" : "Swap…"}</option>
             {candidates.map((cand) => {
               const optVal = `${cand.veteran.id}:${cand.style}`;
               return (
@@ -660,9 +727,9 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             type="button"
             className={styles.resetBtn}
             disabled={simState.loading}
-            onClick={() => onConfigChange((prev) => ({ ...prev, locks: [] }))}
+            onClick={handleClearAllSwaps}
           >
-            Clear Locks ({locks.length})
+            Clear Swaps ({locks.length})
           </button>
         ) : null}
       </div>
@@ -693,7 +760,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
           {simIsStale && !simState.loading ? (
             <div className={`${styles.simBanner} ${styles.simStaleBanner}`}>
               <span>
-                <strong>Settings or locks updated</strong> — click <strong>Re-optimize Team</strong> or{" "}
+                <strong>Settings or swaps updated</strong> — click <strong>Re-optimize Team</strong> or{" "}
                 <strong>Score Current Lineup</strong> to apply across 50 simulated matches.
               </span>
               <button
