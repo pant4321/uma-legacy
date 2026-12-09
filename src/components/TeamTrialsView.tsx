@@ -565,6 +565,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             step={1}
             placeholder="0"
             value={supportBonusPct === 0 ? "" : supportBonusPct}
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => {
               const raw = e.target.value.trim();
               const parsed = raw === "" ? 0 : Math.min(100, Math.max(0, Number(raw) || 0));
