@@ -180,6 +180,39 @@
   cursor: pointer;
 }
 
+.progressBox {
+  background: #121821;
+  border: 1px solid #2b3f5e;
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.progressHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.82rem;
+  color: #dbe8f8;
+  font-variant-numeric: tabular-nums;
+}
+
+.progressTrack {
+  height: 8px;
+  border-radius: 999px;
+  background: #1d2736;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #60d5fa);
+  transition: width 0.2s ease-out;
+}
+
 .calBadge {
   margin-left: auto;
   font-size: 0.76rem;

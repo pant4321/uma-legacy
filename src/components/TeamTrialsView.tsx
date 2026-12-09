@@ -1,45 +1,44 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import bundledSkillsRaw from "../data/skills.json";
 import {
-  evaluateRunnerForSlot,
-  optimizeTeamTrials,
   TT_STYLE_LABELS,
   TT_STYLES,
   TT_TRACK_LABELS,
   TT_TRACKS,
-  type CalibrationBundle,
   type TtLockSpec,
-  type TtMode,
-  type TtSlotAssignment,
-  type TtStatsWeight,
   type TtStyle,
   type TtTrack,
 } from "../lib/teamTrials";
+import { compactVeteransForSim, type SimMood, type SimRunnerStats, type TeamSimResponse } from "../lib/ttSim";
 import {
-  callSimOptimize,
-  callSimScore,
-  compactVeteransForSim,
-  type SimMood,
-  type SimRunnerStats,
-  type SimSlotInput,
-  type TeamSimResponse,
-} from "../lib/ttSim";
-import type { Veteran } from "../types";
+  runWasmOptimizeTeam,
+  runWasmScoreTeam,
+  type SimProgress,
+} from "../lib/ttWasmClient";
+import { APTITUDE_LETTERS, type Aptitudes, type Skill, type Veteran } from "../types";
 import { UmaIcon } from "./UmaIcon";
 import styles from "./TeamTrialsView.module.css";
 
 const SUPPORT_BONUS_STORAGE_KEY = "uma-legacy:tt-support-bonus";
 
+type BundledSkillEntry = {
+  name?: string;
+  category?: string;
+  iconId?: number;
+};
+
+const BUNDLED_SKILLS = bundledSkillsRaw as Record<string, BundledSkillEntry>;
+
+export type SimUiMode = "expected" | "ceiling";
+
 export type TtUiConfig = {
-  mode: TtMode;
-  statsWeight: TtStatsWeight;
+  mode: SimUiMode;
   supportBonusPct: number;
   oppMargin: number;
   allowDupStyle: boolean;
   mood: SimMood;
   locks: TtLockSpec[];
 };
-
-export type TtCalibrationStatus = "idle" | "loading" | "ready" | "fallback";
 
 function readSavedSupportBonus(): number {
   try {
@@ -64,14 +63,7 @@ function saveSupportBonus(value: number): void {
 
 export function parseInitialTtParams(search: string): TtUiConfig {
   const sp = new URLSearchParams(search);
-  const modeRaw = sp.get("mode");
-  const mode: TtMode =
-    modeRaw === "ceiling" || modeRaw === "skills_only" || modeRaw === "expected"
-      ? modeRaw
-      : "expected";
-  const swRaw = sp.get("statsWeight");
-  const statsWeight: TtStatsWeight =
-    swRaw === "skills_only" || swRaw === "balanced" ? swRaw : "balanced";
+  const mode: SimUiMode = sp.get("mode") === "ceiling" ? "ceiling" : "expected";
   const sbNum = Number(sp.get("supportBonus"));
   const supportBonusPct =
     Number.isFinite(sbNum) && sp.has("supportBonus")
@@ -94,25 +86,31 @@ export function parseInitialTtParams(search: string): TtUiConfig {
       locks.push({ track, veteranId, style: st && TT_STYLES.includes(st) ? st : undefined });
     }
   }
-  return { mode, statsWeight, supportBonusPct, oppMargin, allowDupStyle, mood, locks };
+  return { mode, supportBonusPct, oppMargin, allowDupStyle, mood, locks };
 }
 
-type Props = {
-  veterans: Veteran[];
-  calibration: CalibrationBundle;
-  calStatus: TtCalibrationStatus;
-  config: TtUiConfig;
-  simApiUrl?: string | null;
-  onConfigChange: (next: TtUiConfig | ((prev: TtUiConfig) => TtUiConfig)) => void;
+const DIST_APT_KEY: Record<TtTrack, keyof Aptitudes> = {
+  sprint: "short",
+  mile: "mile",
+  medium: "middle",
+  long: "long",
+  dirt: "mile",
 };
 
-type SimViewState = {
-  loading: boolean;
-  action: "optimize" | "score" | null;
-  result: TeamSimResponse | null;
-  requestKey: string | null;
-  error: string | null;
+const STYLE_APT_KEY: Record<TtStyle, keyof Aptitudes> = {
+  front: "nige",
+  pace: "senko",
+  late: "sashi",
+  end: "oikomi",
 };
+
+function skillBadgeKind(sk: Skill): "unique" | "gold" | "white" {
+  if (sk.id < 200000) return "unique";
+  if (sk.id >= 100000000) return "gold";
+  const iconId = BUNDLED_SKILLS[String(sk.id)]?.iconId ?? 0;
+  if (iconId > 0 && iconId % 10 === 2) return "gold";
+  return "white";
+}
 
 function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
@@ -122,344 +120,286 @@ function fmtPct(n: number): string {
   return `${Math.round(n * 10) / 10}%`;
 }
 
-function fmtDate(iso: string | null): string {
-  if (!iso) return "Bundled fallback";
-  return iso.slice(0, 10);
-}
+type CandidateOption = {
+  veteran: Veteran;
+  style: TtStyle;
+  surfaceApt: string;
+  distApt: string;
+  styleApt: string;
+};
 
-export function TeamTrialsView({
-  veterans,
-  calibration,
-  calStatus,
-  config,
-  simApiUrl,
-  onConfigChange,
-}: Props) {
-  const { mode, statsWeight, supportBonusPct, oppMargin, allowDupStyle, mood, locks } = config;
+type Props = {
+  veterans: Veteran[];
+  config: TtUiConfig;
+  onConfigChange: (next: TtUiConfig | ((prev: TtUiConfig) => TtUiConfig)) => void;
+};
+
+type SimRunState = {
+  loading: boolean;
+  progress: SimProgress | null;
+  result: TeamSimResponse | null;
+  requestKey: string | null;
+  error: string | null;
+};
+
+export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
+  const { mode, supportBonusPct, oppMargin, allowDupStyle, mood, locks } = config;
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
-  const [simState, setSimState] = useState<SimViewState>({
+  const [simState, setSimState] = useState<SimRunState>({
     loading: false,
-    action: null,
+    progress: null,
     result: null,
     requestKey: null,
     error: null,
   });
-  const simAbortRef = useRef<AbortController | null>(null);
+
+  const runSeqRef = useRef(0);
+  const autoStartedRosterRef = useRef<string | null>(null);
 
   const vetById = useMemo(() => new Map(veterans.map((v) => [v.id, v])), [veterans]);
 
-  const result = useMemo(
-    () =>
-      optimizeTeamTrials(veterans, calibration, {
-        mode,
-        statsWeight,
-        supportBonusPct,
-        oppMargin,
-        allowDupStyle,
-        locks,
-      }),
-    [veterans, calibration, mode, statsWeight, supportBonusPct, oppMargin, allowDupStyle, locks],
+  const rosterKey = useMemo(
+    () => `${veterans.length}:${veterans[0]?.id ?? 0}:${veterans[veterans.length - 1]?.id ?? 0}`,
+    [veterans],
   );
 
   const currentConfigKey = useMemo(
     () =>
       JSON.stringify({
+        rosterKey,
         mode,
-        statsWeight,
         supportBonusPct,
         oppMargin,
         allowDupStyle,
         mood,
         locks,
-        count: veterans.length,
-        headId: veterans[0]?.id ?? null,
       }),
-    [mode, statsWeight, supportBonusPct, oppMargin, allowDupStyle, mood, locks, veterans],
+    [rosterKey, mode, supportBonusPct, oppMargin, allowDupStyle, mood, locks],
   );
 
-  const activeSim = simState.result;
-  const simIsStale = Boolean(activeSim && simState.requestKey !== currentConfigKey);
+  const eligibleByTrack = useMemo(() => {
+    const map = {} as Record<TtTrack, CandidateOption[]>;
+    for (const track of TT_TRACKS) {
+      const list: CandidateOption[] = [];
+      for (const v of veterans) {
+        const surfVal = track === "dirt" ? v.aptitudes.dirt : v.aptitudes.turf;
+        const distVal = v.aptitudes[DIST_APT_KEY[track]];
+        if (surfVal < 7 || distVal < 7) continue;
+        for (const style of TT_STYLES) {
+          const styleVal = v.aptitudes[STYLE_APT_KEY[style]];
+          if (styleVal < 7) continue;
+          list.push({
+            veteran: v,
+            style,
+            surfaceApt: APTITUDE_LETTERS[surfVal] ?? "?",
+            distApt: APTITUDE_LETTERS[distVal] ?? "?",
+            styleApt: APTITUDE_LETTERS[styleVal] ?? "?",
+          });
+        }
+      }
+      list.sort((a, b) => b.veteran.rankScore - a.veteran.rankScore);
+      map[track] = list;
+    }
+    return map;
+  }, [veterans]);
+
+  const simResult = simState.result;
+  const simIsStale = Boolean(simResult && simState.requestKey !== currentConfigKey);
+
+  async function executeOptimize(overrideConfig?: TtUiConfig) {
+    const cfg = overrideConfig ?? config;
+    const seq = ++runSeqRef.current;
+    const reqKey = JSON.stringify({
+      rosterKey,
+      mode: cfg.mode,
+      supportBonusPct: cfg.supportBonusPct,
+      oppMargin: cfg.oppMargin,
+      allowDupStyle: cfg.allowDupStyle,
+      mood: cfg.mood,
+      locks: cfg.locks,
+    });
+
+    setSimState((prev) => ({
+      ...prev,
+      loading: true,
+      progress: { stage: "loading", label: "Preparing local WASM simulator…", pct: 3 },
+      error: null,
+    }));
+
+    try {
+      const res = await runWasmOptimizeTeam(
+        {
+          veterans: compactVeteransForSim(veterans),
+          mode: cfg.mode,
+          supportBonusPct: cfg.supportBonusPct,
+          oppMargin: cfg.oppMargin,
+          allowDupStyle: cfg.allowDupStyle,
+          mood: cfg.mood,
+          locks: cfg.locks,
+        },
+        (progress) => {
+          if (runSeqRef.current === seq) {
+            setSimState((prev) => ({ ...prev, progress }));
+          }
+        },
+      );
+      if (runSeqRef.current !== seq) return;
+      setSimState({
+        loading: false,
+        progress: null,
+        result: res,
+        requestKey: reqKey,
+        error: null,
+      });
+    } catch (err) {
+      if (runSeqRef.current !== seq) return;
+      setSimState((prev) => ({
+        ...prev,
+        loading: false,
+        progress: null,
+        error: err instanceof Error ? err.message : "Local WASM simulation failed.",
+      }));
+    }
+  }
+
+  async function executeScoreSlots(
+    slots: Record<string, Array<{ veteranId: number; style: string; isAce: boolean }>>,
+    nextConfig: TtUiConfig,
+  ) {
+    const seq = ++runSeqRef.current;
+    const reqKey = JSON.stringify({
+      rosterKey,
+      mode: nextConfig.mode,
+      supportBonusPct: nextConfig.supportBonusPct,
+      oppMargin: nextConfig.oppMargin,
+      allowDupStyle: nextConfig.allowDupStyle,
+      mood: nextConfig.mood,
+      locks: nextConfig.locks,
+    });
+
+    setSimState((prev) => ({
+      ...prev,
+      loading: true,
+      progress: { stage: "verifying", label: "Scoring 50 simulated 12-runner matches…", pct: 60 },
+      error: null,
+    }));
+
+    try {
+      const res = await runWasmScoreTeam({
+        veterans: compactVeteransForSim(veterans),
+        slots,
+        matches: 50,
+        supportBonusPct: nextConfig.supportBonusPct,
+        oppMargin: nextConfig.oppMargin,
+        mood: nextConfig.mood,
+      });
+      if (runSeqRef.current !== seq) return;
+      setSimState({
+        loading: false,
+        progress: null,
+        result: res,
+        requestKey: reqKey,
+        error: null,
+      });
+    } catch (err) {
+      if (runSeqRef.current !== seq) return;
+      setSimState((prev) => ({
+        ...prev,
+        loading: false,
+        progress: null,
+        error: err instanceof Error ? err.message : "Failed to score custom lineup.",
+      }));
+    }
+  }
+
+  // Auto-run optimization on mount / roster change (debounced past React StrictMode double-mount)
+  useEffect(() => {
+    if (veterans.length === 0) return;
+    if (autoStartedRosterRef.current === rosterKey) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      autoStartedRosterRef.current = rosterKey;
+      void executeOptimize();
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [rosterKey, veterans.length]);
 
   function toggleExpand(key: string) {
     setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
-  function handleSwapLock(track: TtTrack, oldVetId: number, encodedVal: string) {
-    if (!encodedVal) {
-      onConfigChange((prev) => ({
-        ...prev,
-        locks: prev.locks.filter((l) => !(l.track === track && l.veteranId === oldVetId)),
+  function currentSlotsRecord() {
+    const out: Record<string, Array<{ veteranId: number; style: string; isAce: boolean }>> = {};
+    for (const t of TT_TRACKS) {
+      const tr = simResult?.tracks[t];
+      out[t] = (tr?.runners ?? []).map((r) => ({
+        veteranId: r.id,
+        style: r.style,
+        isAce: r.isAce,
       }));
+    }
+    return out;
+  }
+
+  function handleSwapLock(track: TtTrack, oldVetId: number, idx: number, encodedVal: string) {
+    if (!encodedVal) {
+      const nextConfig: TtUiConfig = {
+        ...config,
+        locks: config.locks.filter((l) => !(l.track === track && l.veteranId === oldVetId)),
+      };
+      onConfigChange(nextConfig);
       return;
     }
     const [idStr, styleStr] = encodedVal.split(":");
     const nextId = Number(idStr);
     const style = styleStr as TtStyle | undefined;
     if (!Number.isFinite(nextId)) return;
-    onConfigChange((prev) => {
-      const cleaned = prev.locks.filter(
-        (l) => l.veteranId !== nextId && !(l.track === track && l.veteranId === oldVetId),
-      );
-      return {
-        ...prev,
-        locks: [
-          ...cleaned,
-          { track, veteranId: nextId, style: style && TT_STYLES.includes(style) ? style : undefined },
-        ],
-      };
-    });
-  }
 
-  async function runExactSim(action: "optimize" | "score") {
-    if (!simApiUrl || simState.loading) return;
-    simAbortRef.current?.abort();
-    const controller = new AbortController();
-    simAbortRef.current = controller;
-    const keyAtStart = currentConfigKey;
-
-    setSimState((prev) => ({ ...prev, loading: true, action, error: null }));
-
-    try {
-      const compact = compactVeteransForSim(veterans);
-      let simRes: TeamSimResponse;
-
-      if (action === "optimize") {
-        simRes = await callSimOptimize(
-          simApiUrl,
-          {
-            veterans: compact,
-            mode: mode === "ceiling" ? "ceiling" : "expected",
-            supportBonusPct,
-            oppMargin,
-            allowDupStyle,
-            mood,
-            locks,
-          },
-          { signal: controller.signal },
-        );
-      } else {
-        const slots: Partial<Record<TtTrack, SimSlotInput[]>> = {};
-        for (const t of TT_TRACKS) {
-          slots[t] = result.tracks[t].runners.map((r) => ({
-            veteranId: r.veteran.id,
-            style: r.style,
-            isAce: r.isAce,
-          }));
-        }
-        simRes = await callSimScore(
-          simApiUrl,
-          {
-            veterans: compact,
-            slots,
-            matches: 60,
-            supportBonusPct,
-            oppMargin,
-            mood,
-          },
-          { signal: controller.signal },
-        );
-      }
-
-      if (!controller.signal.aborted) {
-        setSimState({
-          loading: false,
-          action: null,
-          result: simRes,
-          requestKey: keyAtStart,
-          error: null,
-        });
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      const msg = err instanceof Error ? err.message : "Exact simulation failed.";
-      setSimState((prev) => ({
-        loading: false,
-        action: null,
-        result: prev.result,
-        requestKey: prev.requestKey,
-        error: `Exact simulator unavailable (${msg}) — showing instant heuristic estimate.`,
-      }));
-    }
-  }
-
-  function clearSimResult() {
-    simAbortRef.current?.abort();
-    setSimState({
-      loading: false,
-      action: null,
-      result: null,
-      requestKey: null,
-      error: null,
-    });
-  }
-
-  function renderHeuristicCard(track: TtTrack, runner: TtSlotAssignment, idx: number) {
-    const v = runner.veteran;
-    const cardKey = `${track}:${v.id}:${idx}`;
-    const isOpen = Boolean(expandedCards[cardKey]);
-    const baseAlts = result.tracks[track].alternatives;
-    const lockedVal = runner.locked ? `${v.id}:${runner.style}` : "";
-    const altOptions =
-      runner.locked &&
-      !baseAlts.some((alt) => alt.veteran.id === v.id && alt.style === runner.style)
-        ? [runner, ...baseAlts]
-        : baseAlts;
-
-    const runnerTotalEv = runner.indivBaseScore * (runner.isAce ? 1.1 : 1);
-    const evBreakdownTitle = [
-      `Skill EV: ${fmtNum(runner.skillEv)}`,
-      `Place EV: ${fmtNum(runner.placementEv)}`,
-      `Strong Start EV: ${fmtNum(runner.strongStartEv)}`,
-      `Rush Penalty: ${fmtNum(runner.rushPenaltyEv)}`,
-      ...(runner.isAce ? [`Ace (+10%): +${fmtNum(runner.indivBaseScore * 0.1)}`] : []),
-      ...(mode !== "skills_only"
-        ? [`Est. Match Contribution (${result.totalMultiplier}x): ~${fmtNum(runnerTotalEv * result.totalMultiplier)}`]
-        : []),
-    ].join(" · ");
-
-    return (
-      <article
-        key={cardKey}
-        className={`${styles.card} ${runner.isAce ? styles.aceCard : ""}`}
-      >
-        <div className={styles.cardTop}>
-          <span className={styles.rating} title="In-game evaluation rating (rankScore)">
-            {fmtNum(v.rankScore)} <small className={styles.ratingLabel}>RTG</small>
-          </span>
-          <div className={styles.badges}>
-            {runner.isAce ? <span className={styles.aceBadge}>★ ACE</span> : null}
-            {runner.locked ? <span className={styles.lockBadge}>LOCKED</span> : null}
-            {runner.lowStamina ? (
-              <span
-                className={styles.warnBadge}
-                title={`Full-spurt survival: ${Math.round(runner.staminaSurvivalRate * 100)}% of tracks (up to ${runner.maxSurvivedDistance}m; avg req ~${runner.avgRequiredStamina} Sta)`}
-              >
-                Low Sta ({Math.round(runner.staminaSurvivalRate * 100)}%)
-              </span>
-            ) : null}
-            {runner.unknownSkillCount > 0 ? (
-              <span
-                className={styles.estBadge}
-                title={`Uncalibrated skills (estimated): ${runner.unknownSkillNames.join(", ")}`}
-              >
-                ~Est. {runner.unknownSkillCount}
-              </span>
-            ) : null}
-          </div>
-        </div>
-
-        <div className={styles.identity}>
-          <UmaIcon cardId={v.cardId} name={v.name} size="sm" />
-          <div className={styles.nameCol}>
-            <div className={styles.name}>{v.name}</div>
-            <div className={styles.title}>{v.title}</div>
-          </div>
-        </div>
-
-        <div className={styles.metaRow}>
-          <span className={styles.stylePill}>
-            {TT_STYLE_LABELS[runner.style]} ({runner.styleApt})
-          </span>
-          <span className={styles.aptText}>
-            Surf {runner.surfaceApt} · Dist {runner.distanceApt}
-          </span>
-          <span className={styles.goldPill}>{runner.activeGoldCount}G</span>
-        </div>
-
-        <div className={styles.statGrid}>
-          <span>Spd {v.speed}</span>
-          <span className={runner.lowStamina ? styles.staLow : undefined}>
-            Sta {v.stamina} ({Math.round(runner.staminaSurvivalRate * 100)}%
-            {runner.maxSurvivedDistance > 0 && runner.staminaSurvivalRate < 0.99
-              ? ` ≤${runner.maxSurvivedDistance}m`
-              : ""}
-            )
-          </span>
-          <span>Pow {v.power}</span>
-          <span>Wit {v.wit}</span>
-        </div>
-
-        <div className={styles.evBox} title={evBreakdownTitle}>
-          <div className={styles.evTotalRow}>
-            <span>Total EV{runner.isAce ? " (Ace)" : ""}</span>
-            <strong>{fmtNum(runnerTotalEv)}</strong>
-          </div>
-          <div className={styles.evRow}>
-            <span>Skill: <strong>{fmtNum(runner.skillEv)}</strong></span>
-            <span>Place: <strong>{fmtNum(runner.placementEv)}</strong></span>
-          </div>
-        </div>
-
-        <div className={styles.cardActions}>
-          <button
-            type="button"
-            className={styles.skillsBtn}
-            onClick={() => toggleExpand(cardKey)}
-          >
-            {isOpen ? "▴" : "▾"} Skills ({runner.skills.length}
-            {runner.deadSkillCount > 0 ? ` · ${runner.deadSkillCount} dead` : ""})
-          </button>
-
-          <select
-            className={styles.swapSelect}
-            aria-label={`Swap ${v.name} on ${TT_TRACK_LABELS[track]}`}
-            value={lockedVal}
-            onChange={(e) => handleSwapLock(track, v.id, e.target.value)}
-          >
-            <option value="">{runner.locked ? "Unlock" : "Swap / Lock…"}</option>
-            {altOptions.map((alt) => {
-              const optVal = `${alt.veteran.id}:${alt.style}`;
-              return (
-                <option key={optVal} value={optVal}>
-                  {fmtNum(alt.indivBaseScore)} EV · {alt.veteran.name} ({TT_STYLE_LABELS[alt.style]})
-                </option>
-              );
-            })}
-          </select>
-        </div>
-
-        {isOpen ? (
-          <ul className={styles.skillList}>
-            {runner.skills.map((sk) => (
-              <li
-                key={`${sk.id}-${sk.name}`}
-                className={`${styles.skillItem} ${
-                  sk.status === "dead"
-                    ? styles.skillDead
-                    : sk.status === "estimated"
-                      ? styles.skillEst
-                      : ""
-                }`}
-                title={sk.note}
-              >
-                <span className={styles.skillName}>
-                  {sk.kind === "gold" || sk.kind === "evo" ? "★ " : sk.kind === "unique" ? "◆ " : ""}
-                  {sk.name}
-                </span>
-                <span className={styles.skillMeta}>
-                  {sk.status === "dead"
-                    ? "0% Dead"
-                    : `${Math.round(sk.effectiveRate * 100)}% · +${Math.round(sk.expectedPoints)}`}
-                  {sk.status === "estimated" ? " ~Est." : ""}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </article>
+    const cleanedLocks = config.locks.filter(
+      (l) => l.veteranId !== nextId && !(l.track === track && l.veteranId === oldVetId),
     );
+    const nextConfig: TtUiConfig = {
+      ...config,
+      locks: [
+        ...cleanedLocks,
+        { track, veteranId: nextId, style: style && TT_STYLES.includes(style) ? style : undefined },
+      ],
+    };
+    onConfigChange(nextConfig);
+
+    if (simResult) {
+      const slots = currentSlotsRecord();
+      const trackSlots = slots[track] ?? [];
+      if (trackSlots[idx]) {
+        trackSlots[idx] = {
+          veteranId: nextId,
+          style: style && TT_STYLES.includes(style) ? style : trackSlots[idx].style,
+          isAce: trackSlots[idx].isAce,
+        };
+      }
+      slots[track] = trackSlots;
+      void executeScoreSlots(slots, nextConfig);
+    }
   }
 
   function renderSimCard(track: TtTrack, runner: SimRunnerStats, idx: number) {
     const v = vetById.get(runner.id);
-    const cardKey = `sim:${track}:${runner.id}:${idx}`;
+    const cardKey = `${track}:${runner.id}:${idx}`;
     const isOpen = Boolean(expandedCards[cardKey]);
     const isLocked = locks.some((l) => l.track === track && l.veteranId === runner.id);
-    const evalInfo = v
-      ? evaluateRunnerForSlot(v, track, runner.style, calibration, { mode, statsWeight })
-      : null;
-    const baseAlts = result.tracks[track].alternatives;
     const lockedVal = isLocked ? `${runner.id}:${runner.style}` : "";
+    const candidates = eligibleByTrack[track];
+
+    const surfLetter = v
+      ? APTITUDE_LETTERS[track === "dirt" ? v.aptitudes.dirt : v.aptitudes.turf] ?? "?"
+      : null;
+    const distLetter = v ? APTITUDE_LETTERS[v.aptitudes[DIST_APT_KEY[track]]] ?? "?" : null;
+    const styleLetter = v ? APTITUDE_LETTERS[v.aptitudes[STYLE_APT_KEY[runner.style]]] ?? "?" : null;
+    const goldCount = v ? v.skills.filter((sk) => skillBadgeKind(sk) === "gold").length : 0;
 
     return (
       <article
@@ -487,14 +427,14 @@ export function TeamTrialsView({
         <div className={styles.metaRow}>
           <span className={styles.stylePill}>
             {TT_STYLE_LABELS[runner.style] ?? runner.style}
-            {evalInfo ? ` (${evalInfo.styleApt})` : ""}
+            {styleLetter ? ` (${styleLetter})` : ""}
           </span>
-          {evalInfo ? (
+          {surfLetter && distLetter ? (
             <span className={styles.aptText}>
-              Surf {evalInfo.surfaceApt} · Dist {evalInfo.distanceApt}
+              Surf {surfLetter} · Dist {distLetter}
             </span>
           ) : null}
-          {evalInfo ? <span className={styles.goldPill}>{evalInfo.activeGoldCount}G</span> : null}
+          {v ? <span className={styles.goldPill}>{goldCount}G</span> : null}
         </div>
 
         {v ? (
@@ -508,7 +448,7 @@ export function TeamTrialsView({
 
         <div className={styles.evBox}>
           <div className={styles.evTotalRow}>
-            <span>Avg Points</span>
+            <span>Avg Points{runner.isAce ? " (Ace)" : ""}</span>
             <strong>{fmtNum(runner.avgIndivPts)}</strong>
           </div>
           <div className={styles.evRow}>
@@ -522,13 +462,13 @@ export function TeamTrialsView({
         </div>
 
         <div className={styles.cardActions}>
-          {evalInfo ? (
+          {v ? (
             <button
               type="button"
               className={styles.skillsBtn}
               onClick={() => toggleExpand(cardKey)}
             >
-              {isOpen ? "▴" : "▾"} Skills ({evalInfo.skills.length})
+              {isOpen ? "▴" : "▾"} Skills ({v.skills.length})
             </button>
           ) : <span />}
 
@@ -536,45 +476,35 @@ export function TeamTrialsView({
             className={styles.swapSelect}
             aria-label={`Swap ${runner.name} on ${TT_TRACK_LABELS[track]}`}
             value={lockedVal}
-            onChange={(e) => handleSwapLock(track, runner.id, e.target.value)}
+            disabled={simState.loading}
+            onChange={(e) => handleSwapLock(track, runner.id, idx, e.target.value)}
           >
             <option value="">{isLocked ? "Unlock" : "Swap / Lock…"}</option>
-            {baseAlts.map((alt) => {
-              const optVal = `${alt.veteran.id}:${alt.style}`;
+            {candidates.map((cand) => {
+              const optVal = `${cand.veteran.id}:${cand.style}`;
               return (
                 <option key={optVal} value={optVal}>
-                  {fmtNum(alt.indivBaseScore)} EV · {alt.veteran.name} ({TT_STYLE_LABELS[alt.style]})
+                  {fmtNum(cand.veteran.rankScore)} RTG · {cand.veteran.name} ({TT_STYLE_LABELS[cand.style]})
                 </option>
               );
             })}
           </select>
         </div>
 
-        {isOpen && evalInfo ? (
+        {isOpen && v ? (
           <ul className={styles.skillList}>
-            {evalInfo.skills.map((sk) => (
-              <li
-                key={`${sk.id}-${sk.name}`}
-                className={`${styles.skillItem} ${
-                  sk.status === "dead"
-                    ? styles.skillDead
-                    : sk.status === "estimated"
-                      ? styles.skillEst
-                      : ""
-                }`}
-                title={sk.note}
-              >
-                <span className={styles.skillName}>
-                  {sk.kind === "gold" || sk.kind === "evo" ? "★ " : sk.kind === "unique" ? "◆ " : ""}
-                  {sk.name}
-                </span>
-                <span className={styles.skillMeta}>
-                  {sk.status === "dead"
-                    ? "0% Dead"
-                    : `${Math.round(sk.effectiveRate * 100)}% · +${Math.round(sk.expectedPoints)}`}
-                </span>
-              </li>
-            ))}
+            {v.skills.map((sk) => {
+              const kind = skillBadgeKind(sk);
+              return (
+                <li key={`${sk.id}-${sk.name}`} className={styles.skillItem}>
+                  <span className={styles.skillName}>
+                    {kind === "gold" ? "★ " : kind === "unique" ? "◆ " : ""}
+                    {sk.name}
+                  </span>
+                  <span className={styles.skillMeta}>Lv.{sk.level}</span>
+                </li>
+              );
+            })}
           </ul>
         ) : null}
       </article>
@@ -591,35 +521,13 @@ export function TeamTrialsView({
               [
                 ["expected", "Expected Score"],
                 ["ceiling", "High-Roll Ceiling"],
-                ["skills_only", "Pure Skill EV"],
-              ] as [TtMode, string][]
+              ] as [SimUiMode, string][]
             ).map(([m, lbl]) => (
               <button
                 key={m}
                 type="button"
                 className={`${styles.segBtn} ${mode === m ? styles.segOn : ""}`}
                 onClick={() => onConfigChange((prev) => ({ ...prev, mode: m }))}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className={styles.controlGroup}>
-          <span className={styles.label}>Stats</span>
-          <div className={styles.seg}>
-            {(
-              [
-                ["balanced", "Balanced"],
-                ["skills_only", "Skills Only"],
-              ] as [TtStatsWeight, string][]
-            ).map(([w, lbl]) => (
-              <button
-                key={w}
-                type="button"
-                className={`${styles.segBtn} ${statsWeight === w ? styles.segOn : ""}`}
-                onClick={() => onConfigChange((prev) => ({ ...prev, statsWeight: w }))}
               >
                 {lbl}
               </button>
@@ -699,48 +607,29 @@ export function TeamTrialsView({
           <button
             type="button"
             className={styles.simBtn}
-            disabled={!simApiUrl || simState.loading}
-            title={
-              simApiUrl
-                ? "Run frame-exact 12-runner Team Trials race simulation (~3–6s)"
-                : "Simulator endpoint unavailable (load via ?data= sync URL or set VITE_SIM_API_URL)"
-            }
-            onClick={() => void runExactSim("optimize")}
+            disabled={simState.loading || veterans.length === 0}
+            onClick={() => void executeOptimize()}
           >
-            {simState.loading && simState.action === "optimize" ? (
+            {simState.loading ? (
               <>
                 <span className={styles.spinner} aria-hidden="true" />
-                Simulating…
+                Optimizing…
               </>
-            ) : activeSim && simIsStale ? (
-              "Re-simulate"
+            ) : simResult ? (
+              "Re-optimize Team"
             ) : (
-              "Simulate Exact"
+              "Optimize Team"
             )}
           </button>
 
-          <button
-            type="button"
-            className={styles.ghostActionBtn}
-            disabled={!simApiUrl || simState.loading}
-            title={
-              simApiUrl
-                ? "Score the current 15-Uma heuristic/locked lineup across 60 simulated matches"
-                : "Simulator endpoint unavailable"
-            }
-            onClick={() => void runExactSim("score")}
-          >
-            {simState.loading && simState.action === "score" ? "Scoring…" : "Score Current Locks"}
-          </button>
-
-          {activeSim ? (
+          {simResult ? (
             <button
               type="button"
               className={styles.ghostActionBtn}
               disabled={simState.loading}
-              onClick={clearSimResult}
+              onClick={() => void executeScoreSlots(currentSlotsRecord(), config)}
             >
-              Heuristic View
+              Score Current Lineup
             </button>
           ) : null}
         </div>
@@ -749,92 +638,93 @@ export function TeamTrialsView({
           <button
             type="button"
             className={styles.resetBtn}
+            disabled={simState.loading}
             onClick={() => onConfigChange((prev) => ({ ...prev, locks: [] }))}
           >
             Clear Locks ({locks.length})
           </button>
         ) : null}
 
-        <span className={styles.calBadge}>
-          {calStatus === "loading"
-            ? "Loading calibration…"
-            : `Calibration: ${fmtDate(result.calibrationDate)}`}
-        </span>
+        <span className={styles.calBadge}>Local WASM Simulator</span>
       </div>
+
+      {simState.loading && simState.progress ? (
+        <div className={styles.progressBox} role="status" aria-live="polite">
+          <div className={styles.progressHeader}>
+            <span>{simState.progress.label}</span>
+            <strong>{simState.progress.pct}%</strong>
+          </div>
+          <div className={styles.progressTrack}>
+            <div
+              className={styles.progressFill}
+              style={{ width: `${Math.max(0, Math.min(100, simState.progress.pct))}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {simState.error ? (
         <div className={styles.unknownBanner}>
-          <strong>Simulator:</strong> {simState.error}
+          <strong>Simulator error:</strong> {simState.error}
         </div>
       ) : null}
 
-      {activeSim ? (
-        <div className={`${styles.simBanner} ${simIsStale ? styles.simStaleBanner : ""}`}>
-          <span>
-            {simIsStale ? (
-              <>
-                <strong>Settings or locks changed</strong> — showing last frame-exact simulation ({activeSim.matchesSimulated} matches).
-              </>
-            ) : (
-              <>
-                <strong>Frame-Exact Simulation</strong> · {activeSim.matchesSimulated} full 12-runner matches · Mood{" "}
-                {activeSim.mood === 5 ? "Great (5)" : "Good (4)"} · Support +{activeSim.supportBonusPct}% · Opp +{fmtNum(activeSim.oppMargin)}
-              </>
-            )}
-          </span>
-          {simIsStale ? (
-            <button
-              type="button"
-              className={styles.simBannerBtn}
-              disabled={simState.loading}
-              onClick={() => void runExactSim("optimize")}
-            >
-              Re-simulate
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {activeSim ? (
+      {simResult ? (
         <>
+          {simIsStale && !simState.loading ? (
+            <div className={`${styles.simBanner} ${styles.simStaleBanner}`}>
+              <span>
+                <strong>Settings or locks updated</strong> — click <strong>Re-optimize Team</strong> or{" "}
+                <strong>Score Current Lineup</strong> to apply across 50 simulated matches.
+              </span>
+              <button
+                type="button"
+                className={styles.simBannerBtn}
+                onClick={() => void executeOptimize()}
+              >
+                Re-optimize Team
+              </button>
+            </div>
+          ) : null}
+
           <div className={styles.kpis}>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Mean Score</span>
-              <strong className={styles.kpiVal}>{fmtNum(activeSim.meanScore)}</strong>
+              <strong className={styles.kpiVal}>{fmtNum(simResult.meanScore)}</strong>
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>P90 Ceiling</span>
-              <strong className={styles.kpiVal}>{fmtNum(activeSim.p90Score)}</strong>
+              <strong className={styles.kpiVal}>{fmtNum(simResult.p90Score)}</strong>
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Max Roll</span>
-              <strong className={styles.kpiVal}>{fmtNum(activeSim.maxScore)}</strong>
+              <strong className={styles.kpiVal}>{fmtNum(simResult.maxScore)}</strong>
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Total Rating (Avg)</span>
               <strong className={styles.kpiVal}>
-                {fmtNum(activeSim.totalRating)} <small>({fmtNum(activeSim.avgRating)})</small>
+                {fmtNum(simResult.totalRating)} <small>({fmtNum(simResult.avgRating)})</small>
               </strong>
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Opponent Bonus</span>
-              <strong className={styles.kpiVal}>+{activeSim.opponentBonusPct}%</strong>
+              <strong className={styles.kpiVal}>+{simResult.opponentBonusPct}%</strong>
             </div>
             <div className={styles.kpi}>
               <span className={styles.kpiLabel}>Distinct Styles</span>
-              <strong className={styles.kpiVal}>{activeSim.distinctStyles} / 15</strong>
+              <strong className={styles.kpiVal}>{simResult.distinctStyles} / 15</strong>
             </div>
           </div>
 
-          {activeSim.warnings.length > 0 ? (
+          {simResult.warnings.length > 0 ? (
             <div className={styles.unknownBanner}>
-              <strong>Notes:</strong> {activeSim.warnings.join(" · ")}
+              <strong>Notes:</strong> {simResult.warnings.join(" · ")}
             </div>
           ) : null}
 
           <div className={styles.board}>
             {TT_TRACKS.map((track) => {
-              const tr = activeSim.tracks[track];
+              const tr = simResult.tracks[track];
               return (
                 <div key={track} className={styles.column}>
                   <div className={styles.colHeader}>
@@ -861,79 +751,11 @@ export function TeamTrialsView({
             })}
           </div>
         </>
-      ) : (
-        <>
-          <div className={styles.kpis}>
-            <div className={styles.kpi}>
-              <span className={styles.kpiLabel}>
-                {mode === "skills_only" ? "Est. Base Score" : "Est. Match Score"}
-              </span>
-              <strong className={styles.kpiVal}>{fmtNum(result.estimatedMatchScore)}</strong>
-            </div>
-            <div className={styles.kpi}>
-              <span className={styles.kpiLabel}>Total Rating (Avg)</span>
-              <strong className={styles.kpiVal}>
-                {fmtNum(result.totalRating)} <small>({fmtNum(result.avgRating)})</small>
-              </strong>
-            </div>
-            <div className={styles.kpi}>
-              <span className={styles.kpiLabel}>Opponent Bonus</span>
-              <strong className={styles.kpiVal}>
-                +{result.opponentBonusPct}% <small>({result.totalMultiplier}x)</small>
-              </strong>
-            </div>
-            <div className={styles.kpi}>
-              <span className={styles.kpiLabel}>Distinct Styles</span>
-              <strong className={styles.kpiVal}>{result.distinctStyleCount} / 15</strong>
-            </div>
-            <div className={styles.kpi}>
-              <span className={styles.kpiLabel}>Uncalibrated Skills</span>
-              <strong
-                className={`${styles.kpiVal} ${result.totalUnknownSkills > 0 ? styles.kpiWarn : ""}`}
-              >
-                {result.totalUnknownSkills}
-              </strong>
-            </div>
-          </div>
-
-          {result.warnings.length > 0 ? (
-            <div className={styles.unknownBanner}>
-              <strong>Notes:</strong> {result.warnings.join(" · ")}
-            </div>
-          ) : null}
-
-          {result.totalUnknownSkills > 0 ? (
-            <div className={styles.unknownBanner}>
-              <strong>Uncalibrated skills detected ({result.totalUnknownSkills}):</strong>{" "}
-              {result.unknownSkillNames.join(", ")} — distance/style mismatches are auto-zeroed; valid
-              skills use fallback estimates until calibration data updates.
-            </div>
-          ) : null}
-
-          <div className={styles.board}>
-            {TT_TRACKS.map((track) => {
-              const tr = result.tracks[track];
-              return (
-                <div key={track} className={styles.column}>
-                  <div className={styles.colHeader}>
-                    <strong>{TT_TRACK_LABELS[track]}</strong>
-                    <span title={`Track rating sum: ${fmtNum(tr.trackRating)}`}>
-                      {fmtNum(tr.trackBaseScore)} EV · {tr.distinctStyles}/3 styles
-                    </span>
-                  </div>
-                  <div className={styles.colCards}>
-                    {tr.runners.length === 0 ? (
-                      <p className={styles.emptyCol}>No eligible A/S runners found.</p>
-                    ) : (
-                      tr.runners.map((r, idx) => renderHeuristicCard(track, r, idx))
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+      ) : !simState.loading ? (
+        <p className={styles.emptyCol}>
+          Click <strong>Optimize Team</strong> to run the local frame-exact WASM simulator.
+        </p>
+      ) : null}
     </section>
   );
 }

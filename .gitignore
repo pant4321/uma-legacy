@@ -8,3 +8,4 @@ dist
 .sync-state.json
 data.json
 .vite
+rust/*/target

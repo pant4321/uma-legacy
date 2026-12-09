@@ -10,7 +10,9 @@ async function copyIfExists(from, to) {
 }
 
 await rm("assets", { recursive: true, force: true });
+await rm("wasm", { recursive: true, force: true });
 await copyIfExists(path.join(dist, "assets"), "assets");
+await copyIfExists(path.join(dist, "wasm"), "wasm");
 await copyIfExists(path.join(dist, "index.html"), "index.html");
 await copyIfExists(path.join(dist, "favicon.svg"), "favicon.svg");
 await copyIfExists(path.join(dist, "oauth-logo-120.png"), "oauth-logo-120.png");

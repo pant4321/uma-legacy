@@ -1,0 +1,700 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2db4875..f5eb783 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,10 +7,14 @@ license = "MIT"
+ [dependencies]
+ serde = { version = "1", features = ["derive"] }
+ serde_json = { version = "1", features = ["float_roundtrip"] }
+-rusqlite = { version = "0.32", features = ["bundled"] }
++rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+ flate2 = "1"
+ base64 = "0.22"
+ 
++[features]
++default = ["sqlite"]
++sqlite = ["dep:rusqlite"]
++
+ [profile.dev]
+ opt-level = 1
+ 
+diff --git a/src/data/course.rs b/src/data/course.rs
+index 8e1ef26..a18f9b7 100644
+--- a/src/data/course.rs
++++ b/src/data/course.rs
+@@ -5,10 +5,10 @@ use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
+ use std::sync::{Arc, Mutex, OnceLock};
+ 
+-use serde::Deserialize;
++use serde::{Deserialize, Serialize};
+ 
+ /// One course event. `_paramType`: 0 Corner, 1 GroundChange, 2 Straight, 3 LaneMaxChange, ..., 7 MoveLanePoint, 11 Slope.
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseParam {
+     pub _paramType: i32,
+     pub _values: Vec<i32>,
+@@ -16,13 +16,13 @@ pub struct CourseParam {
+ }
+ 
+ /// A course's events (data/courseeventparam/<race_course_set.id>.json), in file order (unsorted).
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseEvents {
+     pub courseParams: Vec<CourseParam>,
+ }
+ 
+ /// Rotation math is in `sim::course::lanes`.
+-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Quaternion {
+     pub x: f32,
+     pub y: f32,
+@@ -37,7 +37,7 @@ impl Default for Quaternion {
+ }
+ 
+ /// Lane path keyframes. `valueY` may be empty (= 0).
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseLaneKey {
+     pub valueX: Vec<f32>,
+     pub valueY: Vec<f32>,
+@@ -46,7 +46,7 @@ pub struct CourseLaneKey {
+ }
+ 
+ /// A lane path (data/coursepath/an_pos_race....json).
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseLaneAnim {
+     pub length: f32,
+     pub Distance: i32,
+@@ -81,6 +81,11 @@ pub struct JsonFiles<T> {
+ }
+ 
+ impl<T: for<'de> Deserialize<'de>> JsonFiles<T> {
++    pub fn from_map(map: HashMap<String, T>) -> JsonFiles<T> {
++        let cache = map.into_iter().map(|(k, v)| (k, Some(Arc::new(v)))).collect();
++        JsonFiles { dirs: Vec::new(), cache: Mutex::new(cache) }
++    }
++
+     pub fn new(dirs: Vec<PathBuf>) -> Result<JsonFiles<T>, String> {
+         if let Some(d) = dirs.iter().find(|d| !d.is_dir()) {
+             return Err(format!("{}: not a directory", d.display()));
+diff --git a/src/data/master.rs b/src/data/master.rs
+index 63ef417..c5baeff 100644
+--- a/src/data/master.rs
++++ b/src/data/master.rs
+@@ -4,9 +4,12 @@
+ use std::collections::HashMap;
+ use std::path::Path;
+ 
++use serde::{Deserialize, Serialize};
++
++#[cfg(feature = "sqlite")]
+ use rusqlite::{Connection, OpenFlags, Row};
+ 
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct RaceCourseSet {
+     pub id: i32,
+     pub race_track_id: i32,
+@@ -25,7 +28,7 @@ pub struct RaceCourseSet {
+     pub finish_time_max_random_range: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct RaceTrack {
+     pub id: i32,
+     pub initial_lane_type: i32,
+@@ -36,7 +39,7 @@ pub struct RaceTrack {
+ }
+ 
+ /// `race` row, sim-relevant columns only (grade / race id skill conditions).
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Race {
+     pub id: i32,
+     pub group: i32,
+@@ -48,7 +51,7 @@ pub struct Race {
+     pub is_dirtgrade: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct RaceInstance {
+     pub id: i32,
+     pub race_id: i32,
+@@ -61,21 +64,21 @@ pub struct RaceInstance {
+ }
+ 
+ /// `race_proper_distance_rate` row.
+-#[derive(Clone, Copy, Debug, Default)]
++#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+ pub struct ProperDistanceRate {
+     pub proper_rate_speed: i32,
+     pub proper_rate_power: i32,
+ }
+ 
+ /// `race_course_set_status` row.
+-#[derive(Clone, Copy, Debug, Default)]
++#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseSetStatus {
+     pub target_status_1: i32,
+     pub target_status_2: i32,
+ }
+ 
+ /// `race_single_mode_team_status` row (team stat bonus). Kept in id order.
+-#[derive(Clone, Copy, Debug, Default)]
++#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+ pub struct TeamStatus {
+     pub id: i32,
+     pub team_rank_threshold: i32,
+@@ -83,7 +86,7 @@ pub struct TeamStatus {
+ }
+ 
+ /// `skill_level_value` row. Kept in id order.
+-#[derive(Clone, Copy, Debug, Default)]
++#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+ pub struct SkillLevelValue {
+     pub id: i32,
+     pub ability_type: i32,
+@@ -92,7 +95,7 @@ pub struct SkillLevelValue {
+ }
+ 
+ /// One `ability_*_N_M` slot of a skill detail. `ability_type == 0` = unused slot.
+-#[derive(Clone, Debug, Default, PartialEq)]
++#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ pub struct SkillAbilityData {
+     pub ability_type: i32,
+     pub ability_value_usage: i32,
+@@ -104,7 +107,7 @@ pub struct SkillAbilityData {
+ }
+ 
+ /// One detail (`*_1` / `*_2` columns) of a skill.
+-#[derive(Clone, Debug, Default, PartialEq)]
++#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ pub struct SkillDetailData {
+     pub precondition: String,
+     pub condition: String,
+@@ -115,7 +118,7 @@ pub struct SkillDetailData {
+ }
+ 
+ /// `skill_data` row, the columns race code reads.
+-#[derive(Clone, Debug, Default, PartialEq)]
++#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ pub struct SkillData {
+     pub id: i32,
+     pub rarity: i32,
+@@ -130,7 +133,7 @@ pub struct SkillData {
+     pub details: [SkillDetailData; 2],
+ }
+ 
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Master {
+     pub race_course_set: HashMap<i32, RaceCourseSet>,
+     pub race_track: HashMap<i32, RaceTrack>,
+@@ -150,6 +153,7 @@ pub struct Master {
+     pub skill_data: HashMap<i32, SkillData>,
+ }
+ 
++#[cfg(feature = "sqlite")]
+ fn query<T>(c: &Connection, sql: &str, f: impl Fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>, String> {
+     let mut st = c.prepare(sql).map_err(|e| format!("{sql}: {e}"))?;
+     let rows = st.query_map([], |r| f(r)).map_err(|e| format!("{sql}: {e}"))?;
+@@ -158,6 +162,7 @@ fn query<T>(c: &Connection, sql: &str, f: impl Fn(&Row) -> rusqlite::Result<T>)
+ 
+ /// `skill_data` columns in the order `skill_row` reads them (positional reads: a by-name `Row::get` scans all ~100
+ /// columns per lookup, which made this query ~25 ms).
++#[cfg(feature = "sqlite")]
+ fn skill_columns() -> String {
+     let mut c: Vec<String> = ["id", "rarity", "group_id", "group_rate", "skill_category", "tag_id", "activate_lot", "priority", "is_general_skill"]
+         .map(String::from)
+@@ -175,6 +180,7 @@ fn skill_columns() -> String {
+     c.join(", ")
+ }
+ 
++#[cfg(feature = "sqlite")]
+ fn skill_row(r: &Row) -> rusqlite::Result<SkillData> {
+     // Struct fields are evaluated in source order, which is the `skill_columns` order.
+     let k = std::cell::Cell::new(0);
+@@ -233,15 +239,18 @@ const TABLES: [(&str, &str); 12] = [
+     ("skill_data", ""), // skill_columns()
+ ];
+ 
++#[cfg(feature = "sqlite")]
+ fn cols(table: &str) -> String {
+     if table == "skill_data" { skill_columns() } else { TABLES.iter().find(|t| t.0 == table).unwrap().1.to_string() }
+ }
+ 
++#[cfg(feature = "sqlite")]
+ fn select(table: &str) -> String {
+     format!("SELECT {} FROM {table}", cols(table))
+ }
+ 
+ /// Copies the tables the sim reads from the game's master.mdb (`src`) into a new SQLite file (`dst`).
++#[cfg(feature = "sqlite")]
+ pub fn extract(src: &Path, dst: &Path) -> Result<(), String> {
+     let err = |e: rusqlite::Error| e.to_string();
+     let _ = std::fs::remove_file(dst);
+@@ -253,6 +262,7 @@ pub fn extract(src: &Path, dst: &Path) -> Result<(), String> {
+     c.execute_batch("DETACH DATABASE src; VACUUM;").map_err(err)
+ }
+ 
++#[cfg(feature = "sqlite")]
+ impl Master {
+     /// Opens `master_sim.db` (see `extract`; master.mdb itself also works) read-only and loads every table above.
+     pub fn load(path: &Path) -> Result<Master, String> {
+diff --git a/src/data/mod.rs b/src/data/mod.rs
+index e56fcdf..f1d7239 100644
+--- a/src/data/mod.rs
++++ b/src/data/mod.rs
+@@ -1,5 +1,6 @@
+ //! Game data loaders.
+ 
++#[cfg(feature = "sqlite")]
+ pub mod corpus;
+ pub mod course;
+ pub mod master;
+@@ -8,14 +9,14 @@ pub mod param;
+ use std::collections::HashMap;
+ use std::path::Path;
+ 
+-use serde::Deserialize;
++use serde::{Deserialize, Serialize};
+ 
+ pub use course::{CourseEvents, CourseLaneAnim, CourseParam, JsonFiles};
+ pub use master::{Master, SkillAbilityData, SkillData, SkillDetailData};
+ pub use param::ParamDefine;
+ 
+ /// Which data version applies to a race (skill data and courses changed over time). `Default` = current data.
+-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
++#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ pub struct DataEra {
+     /// Snapshot file in data/skill_history/ overlaid on master.mdb, or None = master.mdb as-is.
+     pub skill_snapshot: Option<String>,
+@@ -76,6 +77,24 @@ pub const DATA_DIR: &str = match option_env!("UMA_DATA_DIR") {
+ };
+ 
+ impl GameData {
++    pub fn from_packed_parts(
++        param: ParamDefine,
++        master: Master,
++        skills: HashMap<i32, SkillData>,
++        course_event_params: HashMap<String, CourseEvents>,
++        course_paths: HashMap<String, CourseLaneAnim>,
++    ) -> GameData {
++        GameData {
++            param,
++            master,
++            skills,
++            course_event_params: JsonFiles::from_map(course_event_params),
++            course_paths: JsonFiles::from_map(course_paths),
++            era: DataEra::current(),
++        }
++    }
++
++    #[cfg(feature = "sqlite")]
+     pub fn load(data_dir: &Path, era: DataEra) -> Result<GameData, String> {
+         let param_path = data_dir.join("race_paramdefine.json");
+         let s = std::fs::read_to_string(&param_path).map_err(|e| format!("{}: {e}", param_path.display()))?;
+diff --git a/src/data/param.rs b/src/data/param.rs
+index baa1e52..a980327 100644
+--- a/src/data/param.rs
++++ b/src/data/param.rs
+@@ -3,9 +3,9 @@
+ //! after their key, floats f32 (JSON holds exact f32 values), ints i32. Skipped: Camera, Sound, Jikkyo (presentation).
+ #![allow(non_snake_case, non_camel_case_types)]
+ 
+-use serde::Deserialize;
++use serde::{Deserialize, Serialize};
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ParamDefine {
+     pub paramDefineVersion: String,
+     pub Global: Global,
+@@ -116,7 +116,7 @@ pub struct ParamDefine {
+     pub WaitStartDashSec: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Defeat {
+     pub DefeatSameRunningStylePer: i32,
+     pub DefeatGutsOrderPer: i32,
+@@ -129,7 +129,7 @@ pub struct Defeat {
+     pub DefeatMotivation: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Popularity {
+     pub Z1Add: f32,
+     pub Z1Coef: f32,
+@@ -144,7 +144,7 @@ pub struct Popularity {
+     pub DeviationFix: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Skill {
+     pub AbilityTimeDivideDistance: i32,
+     pub CoolDownTimeDivideDistance: i32,
+@@ -187,120 +187,120 @@ pub struct Skill {
+     pub SpeedAbilityValueCoefAscArray2: Vec<SpeedAbilityValueCoefAscArray2>,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct SpeedAbilityValueCoefAscArray2 {
+     pub SpeedThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct SpeedAbilityValueCoefAscArray1 {
+     pub SpeedThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct BlockedSideMaxContinueTimePhaseMiddleRunAbilityTimeCoefAscArray1 {
+     pub BlockedSideMaxContinueTimeThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct BlockedSideMaxContinueTimePhaseMiddleRunAbilityValueCoefAscArray1 {
+     pub BlockedSideMaxContinueTimeThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct DistanceDiffTopCoefAscArray {
+     pub DistanceDiffTopThreshold: i32,
+     pub AddValue: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct AdditionalActivateAbilityMaxCountArray {
+     pub AdditionalActivateType: i32,
+     pub AdditionalActivateMaxCount: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct FanCountCoefAscArray {
+     pub FanCountThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ActivateSpecificTagGroupSkillCountCoefAscArray {
+     pub ActivateSpecificTagGroupSkillCountThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct SkillActivateTagGroupArray {
+     pub TagArray: Vec<i32>,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct MaximumRawStatusCoefAscArray {
+     pub BaseStatusThreshold: f32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct BaseWizCoefAscArray {
+     pub BaseStatusThreshold: f32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct OrderUpCornerPhaseEndAfterCoefAscArray {
+     pub OrderChangeCountThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct RaceWinCountCoefAscArray {
+     pub WinCountThreshold: i32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct TimeRemainHpCoefAscArray2 {
+     pub HpThreshold: f32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct TimeRemainHpCoefAscArray {
+     pub HpThreshold: f32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct BehindNearParamArray {
+     pub Distance: f32,
+     pub LaneDistance: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct AbiiltyValueUsageRandom2Array {
+     pub AbilityValueCoef: f32,
+     pub Per: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct AbiiltyValueUsageRandom1Array {
+     pub AbilityValueCoef: f32,
+     pub Per: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct TeamTotalStatusCoefAscArray {
+     pub StatusThreshold: f32,
+     pub Multiply: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Surrounded {
+     pub DistanceGapAbs1: f32,
+     pub LaneGap1: f32,
+@@ -308,7 +308,7 @@ pub struct Surrounded {
+     pub LaneGapAbs2: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CompeteFight {
+     pub DistanceGap: f32,
+     pub LaneGap: f32,
+@@ -326,7 +326,7 @@ pub struct CompeteFight {
+     pub AddParam2Coef3: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CompeteTop {
+     pub CheckStartDistance: f32,
+     pub CheckEndSection: i32,
+@@ -345,7 +345,7 @@ pub struct CompeteTop {
+     pub AddParam1Coef3: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Temptation {
+     pub TemptationLotSectionMin: i32,
+     pub TemptationLotSectionMax: i32,
+@@ -361,7 +361,7 @@ pub struct Temptation {
+     pub SenkoToNigePer: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ConservePower {
+     pub ReleaseConservePowerAccelCoef: f32,
+     pub ReleaseConservePowerDeclCoef: f32,
+@@ -376,44 +376,44 @@ pub struct ConservePower {
+     pub ConservePowerReleasableActivityTimeThreshold: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ConservePowerDecreaseCoefArray {
+     pub Mode: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ConservePowerRunningStyleCoefArray {
+     pub RunningStyle: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ConservePowerIncreaseCoefArray {
+     pub Mode: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ReleaseConservePowerActivityTimeDistanceTypeCoefArray {
+     pub DistanceType: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ConservePowerDecreaseAccelCoefArray {
+     pub Mode: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct ReleaseConservePowerAccelRunningStyleAndDistanceTypeCoefArray {
+     pub RunningStyle: i32,
+     pub DistanceType: i32,
+     pub Coef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct PositionKeep {
+     pub PositionKeepCheckIntervalSec: i32,
+     pub PositionKeepCoolDownSec: i32,
+@@ -472,7 +472,7 @@ pub struct PositionKeep {
+     pub PacemakerChangeTopHorseNotMostForwardStyleCount: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Hp {
+     pub HpInitialVal1: f32,
+     pub HpDecBase: f32,
+@@ -496,13 +496,13 @@ pub struct Hp {
+     pub HpGutsCoefSqrt: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Near {
+     pub DistanceThreshold: f32,
+     pub LaneDistanceThreshold: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Block {
+     pub FrontBlockDistanceGap: f32,
+     pub FrontBlockLaneGap: f32,
+@@ -512,7 +512,7 @@ pub struct Block {
+     pub FrontBlockMaxSpeedRateMax: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct BasetTargetSpeed {
+     pub PhaseBaseTargetSpeedPerArray: Vec<PhaseBaseTargetSpeedPerArray>,
+     pub PhaseBaseTargetSpeedPerExArray: Vec<PhaseBaseTargetSpeedPerExArray>,
+@@ -522,7 +522,7 @@ pub struct BasetTargetSpeed {
+     pub PhaseEndBaseTargetSpeedCoef: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct PhaseBaseTargetSpeedPerExArray {
+     pub Start: f32,
+     pub Middle: f32,
+@@ -530,7 +530,7 @@ pub struct PhaseBaseTargetSpeedPerExArray {
+     pub Last: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct PhaseBaseTargetSpeedPerArray {
+     pub Start: f32,
+     pub Middle: f32,
+@@ -538,21 +538,21 @@ pub struct PhaseBaseTargetSpeedPerArray {
+     pub Last: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct _groundModifierParamDirt {
+     pub addSpeed: f32,
+     pub addPower: f32,
+     pub multiHpSub: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct _groundModifierParamTurf {
+     pub addSpeed: f32,
+     pub addPower: f32,
+     pub multiHpSub: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Slope {
+     pub SlopePerThreshold: f32,
+     pub UpSlopeAddSpeedVal1: f32,
+@@ -562,18 +562,18 @@ pub struct Slope {
+     pub DownSlopeAddSpeedEndPer: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CourseSetAdjust {
+     pub CoefAndThresholdArray: Vec<CoefAndThresholdArray>,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct CoefAndThresholdArray {
+     pub Coef: f32,
+     pub StatusThreshold: i32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Speed {
+     pub MinSpeedRate: f32,
+     pub MinSpeedGutsCoefSqrt: f32,
+@@ -584,7 +584,7 @@ pub struct Speed {
+     pub PhaseAccelCoefExArray: Vec<PhaseAccelCoefExArray>,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct PhaseAccelCoefExArray {
+     pub Start: f32,
+     pub Middle: f32,
+@@ -592,7 +592,7 @@ pub struct PhaseAccelCoefExArray {
+     pub Last: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct PhaseAccelCoefArray {
+     pub Start: f32,
+     pub Middle: f32,
+@@ -600,7 +600,7 @@ pub struct PhaseAccelCoefArray {
+     pub Last: f32,
+ }
+ 
+-#[derive(Clone, Debug, Default, Deserialize)]
++#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+ pub struct Global {
+     pub FinishTimeCoef: f32,
+     pub SingleModeAddSpeed: f32,

@@ -5,7 +5,6 @@ import { HorseGrid } from "./components/HorseGrid";
 import {
   parseInitialTtParams,
   TeamTrialsView,
-  type TtCalibrationStatus,
   type TtUiConfig,
 } from "./components/TeamTrialsView";
 import { UploadPanel } from "./components/UploadPanel";
@@ -13,7 +12,6 @@ import { emptyFilter, enrichVeterans, evaluateRoster } from "./lib/filter";
 import { ParseError } from "./lib/parseDump";
 import { parseRosterText } from "./lib/queryApi";
 import { clearRoster, loadRoster, saveRoster } from "./lib/storage";
-import { emptyCalibrationBundle, type CalibrationBundle } from "./lib/teamTrials";
 import {
   buildFilterFromUrlParams,
   clearSavedDataUrl,
@@ -33,35 +31,10 @@ function initialTabFromUrl(): AppTab {
   return tab === "tt" || tab === "team-trials" ? "tt" : "legacy";
 }
 
-const DEFAULT_CALIBRATION_URL = `${DEFAULT_CLOUD_API_ORIGIN}/tt-calibration`;
-
-function deriveCalibrationEndpoint(syncUrl: string | null): string {
-  if (!syncUrl) return DEFAULT_CALIBRATION_URL;
-  try {
-    return `${new URL(syncUrl).origin}/tt-calibration`;
-  } catch {
-    return DEFAULT_CALIBRATION_URL;
-  }
-}
-
-function deriveSimEndpoint(syncUrl: string | null): string | null {
-  if (syncUrl) {
-    try {
-      return `${new URL(syncUrl).origin}/sim`;
-    } catch {
-      // fall through to env override
-    }
-  }
-  const envSim = import.meta.env.VITE_SIM_API_URL?.trim();
-  return envSim ? envSim.replace(/\/+$/, "") : null;
-}
-
 export default function App() {
   const initialUrlParams = useMemo(() => parseAppUrlParams(window.location.search), []);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTabFromUrl);
   const [veterans, setVeterans] = useState<Veteran[] | null>(null);
-  const [calibration, setCalibration] = useState<CalibrationBundle>(() => emptyCalibrationBundle());
-  const [calStatus, setCalStatus] = useState<TtCalibrationStatus>("idle");
   const [ttConfig, setTtConfig] = useState<TtUiConfig>(() =>
     parseInitialTtParams(window.location.search),
   );
@@ -81,10 +54,8 @@ export default function App() {
 
   const veteransRef = useRef<Veteran[] | null>(veterans);
   const filterRef = useRef<FilterState>(filter);
-  const calibrationRef = useRef<CalibrationBundle>(calibration);
   veteransRef.current = veterans;
   filterRef.current = filter;
-  calibrationRef.current = calibration;
 
   const accept = useCallback((next: Veteran[], opts?: { preserveFilter?: boolean }) => {
     const enriched = enrichVeterans(next);
@@ -100,7 +71,6 @@ export default function App() {
     registerWindowApi({
       getVeterans: () => veteransRef.current ?? [],
       getFilter: () => filterRef.current,
-      getCalibration: () => calibrationRef.current,
       setFilter: (next) => setFilter(next),
       onAcceptVeterans: (next) => accept(next),
     });
@@ -136,42 +106,6 @@ export default function App() {
     },
     [accept],
   );
-
-  const calUrl = useMemo(() => deriveCalibrationEndpoint(syncUrl), [syncUrl]);
-  const simApiUrl = useMemo(() => deriveSimEndpoint(syncUrl), [syncUrl]);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function loadCalibration(url: string): Promise<CalibrationBundle> {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return (await r.json()) as CalibrationBundle;
-    }
-
-    setCalStatus("loading");
-    loadCalibration(calUrl)
-      .catch((err) => {
-        if (calUrl !== DEFAULT_CALIBRATION_URL) {
-          return loadCalibration(DEFAULT_CALIBRATION_URL);
-        }
-        throw err;
-      })
-      .then((bundle) => {
-        if (!cancelled && bundle && bundle.skills) {
-          setCalibration(bundle);
-          setCalStatus(Object.keys(bundle.skills).length > 0 ? "ready" : "fallback");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCalibration(emptyCalibrationBundle());
-          setCalStatus("fallback");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [calUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -317,10 +251,7 @@ export default function App() {
       {activeTab === "tt" ? (
         <TeamTrialsView
           veterans={veterans}
-          calibration={calibration}
-          calStatus={calStatus}
           config={ttConfig}
-          simApiUrl={simApiUrl}
           onConfigChange={setTtConfig}
         />
       ) : (
