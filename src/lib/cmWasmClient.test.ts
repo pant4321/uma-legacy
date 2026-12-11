@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateCmCandidateComps, parseCustomOpponentJson, veteransToCustomOpponentTeam } from "./cmOptimizer";
+import { parseCourseDist, partitionVeteransByCourse } from "../components/cmUiUtils";
 import { computeStyleMix, mergeCmCompEvals, wilsonCI95, type CmCompEval, type CmPreset } from "./cmTypes";
 import { buildRaceShards, fetchCmPresetIndex, runCmEvalLab, runCmTeamOptimizer } from "./cmWasmClient";
 import { resetWasmWorkerPool } from "./simWorkerPool";
@@ -392,5 +393,29 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
     expect(result.topComps.length).toBeGreaterThan(0);
     expect(result.topComps[0].races).toBe(1000);
     expect(result.topComps[0].vetIds).toContain(1);
+  });
+});
+
+describe("cmUiUtils course grouping", () => {
+  it("partitions course-eligible veterans separately from mismatched veterans", () => {
+    expect(parseCourseDist("CM23 - Nakayama 2,000 m - Turf")).toBe(2000);
+    expect(parseCourseDist("Dirt 1,600 m")).toBe(1600);
+    const makeAptVet = (id: number, turf: number, middle: number) =>
+      ({
+        id,
+        cardId: 100101,
+        charaId: 1000 + id,
+        name: `Uma ${id}`,
+        title: "Test",
+        rankScore: 20000,
+        aptitudes: { short: 1, mile: 1, middle, long: 1, turf, dirt: 1, nige: 7, senko: 7, sashi: 7, oikomi: 7 },
+      }) as any;
+    const { eligible, other } = partitionVeteransByCourse(
+      [makeAptVet(1, 7, 7), makeAptVet(2, 7, 2), makeAptVet(3, 3, 7)],
+      1,
+      2000,
+    );
+    expect(eligible.map((v) => v.id)).toEqual([1]);
+    expect(other.map((v) => v.id)).toEqual([2, 3]);
   });
 });

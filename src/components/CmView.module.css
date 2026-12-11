@@ -612,3 +612,54 @@
   font-size: 0.78rem;
   color: #d6e4f7;
 }
+
+.presetCompactRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.85rem;
+}
+
+.customPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: #1b365d;
+  border: 1px solid #3c69a8;
+  color: #b8d6fc;
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.toggleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ghostBtnActive {
+  border-color: #4c8bf5;
+  color: #cfe4fc;
+  background: #16263d;
+}
+
+.detailsBox {
+  background: #141a24;
+  border: 1px solid #263042;
+  border-radius: 8px;
+  padding: 0.55rem 0.85rem;
+}
+
+.detailsSummary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  color: #9bb0ca;
+  user-select: none;
+}
+
+.detailsBox[open] .detailsSummary {
+  margin-bottom: 0.5rem;
+}
