@@ -26,6 +26,7 @@ type WasmModule = {
   score_team: (reqJson: string) => string;
   optimize_team: (reqJson: string) => string;
   cm_eval_comp_batch: (veteransJson: string, compsJson: string, presetJson: string, optsJson: string) => string;
+  cm_screen_candidates: (veteransJson: string, presetJson: string, optsJson: string, lockedJson: string) => string;
 };
 
 let wasmMod: WasmModule | null = null;
@@ -83,6 +84,14 @@ self.onmessage = async (ev: MessageEvent) => {
             payload.compsJson,
             payload.presetJson,
             payload.optsJson,
+          );
+          break;
+        case 'cm_screen_candidates':
+          result = wasmMod.cm_screen_candidates(
+            payload.veteransJson,
+            payload.presetJson,
+            payload.optsJson,
+            payload.lockedJson,
           );
           break;
         default:

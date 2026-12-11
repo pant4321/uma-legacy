@@ -413,3 +413,202 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
+
+.subTabRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.actionBtns {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.sectionBox {
+  background: #141a24;
+  border: 1px solid #263042;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sectionTitle {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #cfe0f5;
+}
+
+.sectionHint {
+  font-size: 0.77rem;
+  color: #8fa3bd;
+}
+
+.lockRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 0.65rem;
+}
+
+.lockItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  background: #10151e;
+  border: 1px solid #222b3a;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+}
+
+.compList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.compCard {
+  background: #141a24;
+  border: 1px solid #263042;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.compCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.compRank {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+}
+
+.compBadge {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #9dc4f9;
+  background: #1b365d;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+}
+
+.compMembers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.55rem;
+}
+
+.compMemberChip {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: #10151e;
+  border: 1px solid #212a39;
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+  min-width: 0;
+}
+
+.compMemberMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.12rem;
+}
+
+.compMemberName {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #edf3fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compMemberStats {
+  font-size: 0.75rem;
+  color: #92a6c0;
+}
+
+.rolePill {
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.36rem;
+  border-radius: 4px;
+  background: #1f2b3c;
+  color: #b7cae2;
+  font-weight: 600;
+}
+
+.poolSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.8rem;
+  color: #9bb0ca;
+}
+
+.poolChip {
+  background: #10151e;
+  border: 1px solid #243044;
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.76rem;
+  color: #cdddf2;
+}
+
+.customArea {
+  width: 100%;
+  min-height: 82px;
+  background: #0d121a;
+  color: #e4ebf5;
+  border: 1px solid #2b374b;
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.customTeamList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.customTeamTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: #10151e;
+  border: 1px solid #2b3a50;
+  border-radius: 6px;
+  padding: 0.28rem 0.55rem;
+  font-size: 0.78rem;
+  color: #d6e4f7;
+}

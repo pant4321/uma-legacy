@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { generateCmCandidateComps, parseCustomOpponentJson, veteransToCustomOpponentTeam } from "./cmOptimizer";
 import { computeStyleMix, mergeCmCompEvals, wilsonCI95, type CmCompEval, type CmPreset } from "./cmTypes";
-import { buildRaceShards, runCmEvalLab } from "./cmWasmClient";
+import { buildRaceShards, fetchCmPresetIndex, runCmEvalLab, runCmTeamOptimizer } from "./cmWasmClient";
 import { resetWasmWorkerPool } from "./simWorkerPool";
 
 describe("cmTypes helpers", () => {
@@ -215,5 +216,181 @@ describe("buildRaceShards and runCmEvalLab", () => {
     expect(res[0].races).toBe(100);
     expect(res[0].teamWins).toBe(20);
     expect(res[1].teamWins).toBe(30);
+  });
+});
+
+describe("cmOptimizer Phase 3 & 4 helpers", () => {
+  afterEach(() => {
+    resetWasmWorkerPool();
+    vi.unstubAllGlobals();
+  });
+
+  it("generates unique-charaId comps with locked slots and supports", () => {
+    const comps = generateCmCandidateComps(
+      {
+        aces: [
+          { vetId: 1, charaId: 101, style: 2, role: "ace", soloWinRate: 0.4, soloTop3Rate: 0.7, soloHpRate: 1, score: 0.6, goldDebuffs: 0, whiteDebuffs: 0, hasRunaway: false, locked: true },
+          { vetId: 2, charaId: 102, style: 3, role: "ace", soloWinRate: 0.35, soloTop3Rate: 0.6, soloHpRate: 1, score: 0.5, goldDebuffs: 0, whiteDebuffs: 0, hasRunaway: false, locked: false },
+          { vetId: 3, charaId: 103, style: 4, role: "ace", soloWinRate: 0.3, soloTop3Rate: 0.5, soloHpRate: 1, score: 0.45, goldDebuffs: 0, whiteDebuffs: 0, hasRunaway: false, locked: false },
+          { vetId: 4, charaId: 103, style: 2, role: "ace", soloWinRate: 0.25, soloTop3Rate: 0.5, soloHpRate: 1, score: 0.4, goldDebuffs: 0, whiteDebuffs: 0, hasRunaway: false, locked: false },
+        ],
+        supports: [
+          { vetId: 5, charaId: 105, style: 3, role: "debuffer", soloWinRate: 0, soloTop3Rate: 0, soloHpRate: 1, score: 4, goldDebuffs: 1, whiteDebuffs: 2, hasRunaway: false, locked: false },
+        ],
+        screenedPairs: 5,
+        totalVeterans: 5,
+        filteredPoolSize: 50,
+        lowSampleWarning: false,
+      },
+      [{ vetId: 1, style: 2 }],
+      20,
+    );
+    expect(comps.length).toBeGreaterThanOrEqual(2);
+    for (const c of comps) {
+      expect(c.vetIds).toContain(1);
+      // Duplicate charaId (vet 3 & vet 4 both 103) must never appear together
+      expect(c.vetIds.includes(3) && c.vetIds.includes(4)).toBe(false);
+    }
+  });
+
+  it("parses Hakuraku JSON and detects Runaway when converting roster veterans", () => {
+    const parsed = parseCustomOpponentJson(
+      JSON.stringify({
+        id: "hak_1",
+        members: [
+          { card: 100201, chara: 1002, score: 26000, racingStyle: 5, stats: [1400, 900, 1100, 900, 1100], aptitudes: ["S", "A", "A"], skills: [[202051, 1]] },
+          { card: 100601, chara: 1006, score: 25000, racingStyle: 2, stats: [1400, 1000, 1200, 1000, 1100], aptitudes: ["A", "S", "A"], skills: [[100061, 3]] },
+          { card: 101101, chara: 1011, score: 17000, racingStyle: 3, role: "debuffer", stats: [900, 600, 700, 500, 1300], aptitudes: ["A", "A", "A"], skills: [[201151, 1]] },
+        ],
+      }),
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].members[0].isRunaway).toBe(true);
+    expect(parsed[0].members[0].style).toBe(1);
+    expect(parsed[0].members[0].apt).toEqual([8, 7, 7]);
+
+    const makeSpar = (id: number, skills: Array<{ id: number; level: number }>) => ({
+      id,
+      cardId: 100000 + id * 100 + 1,
+      charaId: 1000 + id,
+      rankScore: 24000,
+      speed: 1300,
+      stamina: 950,
+      power: 1100,
+      guts: 900,
+      wit: 1100,
+      aptitudes: { short: 1, mile: 7, middle: 8, long: 7, turf: 8, dirt: 1, nige: 7, senko: 7, sashi: 7, oikomi: 7 },
+      skills,
+    });
+    const customTeam = veteransToCustomOpponentTeam(
+      [makeSpar(1, [{ id: 202051, level: 1 }]), makeSpar(2, []), makeSpar(3, [])],
+      [1, 2, 4],
+      1,
+      2000,
+    );
+    expect(customTeam.members[0].isRunaway).toBe(true);
+    expect(customTeam.members[0].role).toBe("rabbit");
+    expect(customTeam.members[1].isRunaway).toBe(false);
+  });
+
+  it("runs multi-round Team Optimizer across worker pool", async () => {
+    class OptFakeWorker {
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      postMessage(msg: { id: number; type: string; payload: any }) {
+        queueMicrotask(() => {
+          if (msg.type === "init") {
+            this.onmessage?.({ data: { id: msg.id, ok: true, result: "ok" } });
+          } else if (msg.type === "cm_screen_candidates") {
+            const screenRes = {
+              aces: [1, 2, 3, 4].map((id) => ({
+                vetId: id,
+                charaId: 1000 + id,
+                style: 2,
+                role: "ace",
+                soloWinRate: 0.4 - id * 0.02,
+                soloTop3Rate: 0.7,
+                soloHpRate: 1,
+                score: 0.5 - id * 0.02,
+                goldDebuffs: 0,
+                whiteDebuffs: 0,
+                hasRunaway: false,
+                locked: false,
+              })),
+              supports: [],
+              screenedPairs: 4,
+              totalVeterans: 4,
+              filteredPoolSize: 100,
+              lowSampleWarning: false,
+            };
+            this.onmessage?.({ data: { id: msg.id, ok: true, result: JSON.stringify(screenRes) } });
+          } else if (msg.type === "cm_eval_comp_batch") {
+            const comps = JSON.parse(msg.payload.compsJson) as Array<{ id: string; vetIds: [number, number, number]; styles: [number, number, number] }>;
+            const opts = JSON.parse(msg.payload.optsJson) as { seeds: number };
+            const out = comps.map((c) => ({
+              id: c.id,
+              vetIds: c.vetIds,
+              styles: c.styles,
+              races: opts.seeds,
+              teamWins: Math.round(opts.seeds * (c.vetIds.includes(1) ? 0.4 : 0.25)),
+              memberWins: [1, 1, 1],
+              memberTop3: [2, 2, 2],
+              memberHpSurvived: [opts.seeds, opts.seeds, opts.seeds],
+              memberFullSpurt: [opts.seeds, opts.seeds, opts.seeds],
+              memberUniqueProcs: [opts.seeds, opts.seeds, opts.seeds],
+              winsByArchetype: { mixed: { races: opts.seeds, teamWins: Math.round(opts.seeds * 0.3) } },
+              filteredPoolSize: 100,
+              lowSampleWarning: false,
+            }));
+            this.onmessage?.({ data: { id: msg.id, ok: true, result: JSON.stringify(out) } });
+          }
+        });
+      }
+      terminate() {}
+    }
+
+    vi.stubGlobal("Worker", OptFakeWorker);
+    vi.stubGlobal("window", { location: { href: "https://example.com/uma-legacy/" } });
+    vi.stubGlobal("navigator", { hardwareConcurrency: 2, userAgent: "Mozilla/5.0", maxTouchPoints: 0 });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/cm/presets/index.json")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ currentCmId: 23, updatedAt: "2026-12-11T00:00:00Z", presets: [{ cmId: 23, cmKey: "cm23", name: "Pisces", courseLabel: "", conditionsLabel: "", snapshotAt: "", sampledTeams: 100, url: "/cm/presets/23.json" }] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([0x1f, 0x8b, 0x08, 0x00]).buffer,
+      };
+    });
+
+    const idx = await fetchCmPresetIndex("https://uma.draftedge.website");
+    expect(idx.currentCmId).toBe(23);
+
+    const preset: CmPreset = {
+      schemaVersion: 1,
+      meta: { cmId: 23, snapshotId: "cm23", name: "Pisces", courseId: 10504, ground: 1, weather: 1, season: 2, source: "hakuraku.moe", snapshotAt: "2026-12-11T00:00:00Z", sourceTeams: 100, sampledTeams: 100, debufferThreshold: 20000 },
+      teams: [],
+    };
+    const makeVet = (id: number) => ({
+      id, cardId: 100101, charaId: 1000 + id, name: `Uma ${id}`, title: "Test", talentLevel: 5, rarity: 5, rank: 1, rankScore: 22000,
+      speed: 1400, stamina: 800, power: 1200, guts: 900, wit: 1100,
+      aptitudes: { short: 1, mile: 7, middle: 8, long: 7, turf: 8, dirt: 1, nige: 7, senko: 7, sashi: 7, oikomi: 7 },
+      skills: [], sparks: [], family: [], winSaddleCount: 0, createdAt: 0, createdText: "", whiteCount: 0, whiteParentCount: 0, whiteStars: 0, whiteParentStars: 0,
+    }) as any;
+
+    const result = await runCmTeamOptimizer({
+      veterans: [makeVet(1), makeVet(2), makeVet(3), makeVet(4)],
+      preset,
+      tier: "graded_a",
+      lobbyFilter: "all",
+      parfait: true,
+    });
+    expect(result.topComps.length).toBeGreaterThan(0);
+    expect(result.topComps[0].races).toBe(1000);
+    expect(result.topComps[0].vetIds).toContain(1);
   });
 });

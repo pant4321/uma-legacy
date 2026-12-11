@@ -7,6 +7,11 @@
 export function cm_eval_comp_batch(veterans_json: string, comps_json: string, preset_json: string, opts_json: string): string;
 
 /**
+ * Stage 1 CM candidate screening: Pareto pre-filter + Ace/Support pool splitting.
+ */
+export function cm_screen_candidates(veterans_json: string, preset_json: string, opts_json: string, locked_json: string): string;
+
+/**
  * Initialize the WASM simulator from the gzipped `tt_sim_data.bin.gz` bytes.
  */
 export function init_sim_data(packed_gz: Uint8Array | number[]): string;
@@ -51,6 +56,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly cm_eval_comp_batch: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly cm_screen_candidates: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly init_sim_data: (a: number, b: number) => [number, number, number, number];
     readonly optimize_team: (a: number, b: number) => [number, number, number, number];
     readonly pick_finalists: (a: number, b: number, c: number, d: number) => [number, number, number, number];

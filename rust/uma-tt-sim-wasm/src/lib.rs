@@ -173,4 +173,26 @@ mod wasm_api {
             .map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
     }
+
+    /// Stage 1 CM candidate screening: Pareto pre-filter + Ace/Support pool splitting.
+    #[wasm_bindgen]
+    pub fn cm_screen_candidates(
+        veterans_json: &str,
+        preset_json: &str,
+        opts_json: &str,
+        locked_json: &str,
+    ) -> Result<String, JsValue> {
+        let st = get_state()?;
+        let veterans: Vec<Veteran> = serde_json::from_str(veterans_json)
+            .map_err(|e| JsValue::from_str(&format!("bad veterans: {e}")))?;
+        let preset: crate::cm_engine::CmPreset = serde_json::from_str(preset_json)
+            .map_err(|e| JsValue::from_str(&format!("bad preset: {e}")))?;
+        let opts: crate::cm_engine::CmScreenOptions = serde_json::from_str(opts_json)
+            .map_err(|e| JsValue::from_str(&format!("bad opts: {e}")))?;
+        let locked: Vec<crate::cm_engine::CmLockedSlot> = serde_json::from_str(locked_json)
+            .map_err(|e| JsValue::from_str(&format!("bad locked: {e}")))?;
+        let out = crate::cm_engine::screen_candidates(&veterans, &preset, &opts, &locked, &st.data)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
 }

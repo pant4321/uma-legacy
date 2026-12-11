@@ -1,13 +1,30 @@
-export type CmTier = "finals" | "graded_a" | "graded_b" | "open";
+export type CmTier = 'finals' | 'graded_a' | 'graded_b' | 'open';
 
 export type CmLobbyFilter =
-  | "all"
-  | "runaway"
-  | "double_debuffer"
-  | "front_heavy"
-  | "pace_heavy"
-  | "backliner"
-  | "mixed";
+  | 'all'
+  | 'runaway'
+  | 'double_debuffer'
+  | 'front_heavy'
+  | 'pace_heavy'
+  | 'backliner'
+  | 'mixed';
+
+export interface CmPresetIndexEntry {
+  cmId: number;
+  cmKey: string;
+  name: string;
+  courseLabel: string;
+  conditionsLabel: string;
+  snapshotAt: string;
+  sampledTeams: number;
+  url: string;
+}
+
+export interface CmPresetIndex {
+  currentCmId: number;
+  updatedAt: string;
+  presets: CmPresetIndexEntry[];
+}
 
 export interface CmPresetMeta {
   cmId: number;
@@ -33,7 +50,7 @@ export interface CmPresetMember {
   cardId: number;
   charaId: number;
   score: number;
-  role: "ace" | "debuffer" | "rabbit";
+  role: 'ace' | 'debuffer' | 'rabbit';
   style: 1 | 2 | 3 | 4;
   isRunaway: boolean;
   stats: [number, number, number, number, number];
@@ -43,8 +60,8 @@ export interface CmPresetMember {
 
 export interface CmPresetTeam {
   id: string;
-  band: "finals" | "graded_a" | "graded_b";
-  archetype: Exclude<CmLobbyFilter, "all">;
+  band: 'finals' | 'graded_a' | 'graded_b' | 'custom';
+  archetype: Exclude<CmLobbyFilter, 'all'>;
   winRate: number;
   members: [CmPresetMember, CmPresetMember, CmPresetMember];
 }
@@ -61,12 +78,53 @@ export interface CmComp {
   styles: [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
 }
 
+export interface CmLockedSlot {
+  vetId: number;
+  style?: 1 | 2 | 3 | 4;
+}
+
 export interface CmEvalOptions {
   tier: CmTier;
   lobbyFilter: CmLobbyFilter;
   parfait: boolean;
   seeds: number;
   seedBase: number;
+  customOpponents?: CmPresetTeam[];
+}
+
+export interface CmScreenOptions {
+  tier: CmTier;
+  lobbyFilter: CmLobbyFilter;
+  parfait: boolean;
+  screenSeeds?: number;
+  seedBase?: number;
+  maxAces?: number;
+  maxSupports?: number;
+  customOpponents?: CmPresetTeam[];
+}
+
+export interface ScreenedCandidate {
+  vetId: number;
+  charaId: number;
+  style: 1 | 2 | 3 | 4;
+  role: 'ace' | 'debuffer' | 'runaway' | 'front_helper';
+  soloWinRate: number;
+  soloTop3Rate: number;
+  soloHpRate: number;
+  score: number;
+  goldDebuffs: number;
+  whiteDebuffs: number;
+  hasRunaway: boolean;
+  locked: boolean;
+}
+
+export interface CmScreenResult {
+  aces: ScreenedCandidate[];
+  supports: ScreenedCandidate[];
+  screenedPairs: number;
+  totalVeterans: number;
+  filteredPoolSize: number;
+  lowSampleWarning: boolean;
 }
 
 export interface ArchetypeBreakdown {
@@ -90,6 +148,22 @@ export interface CmCompEval {
   lowSampleWarning: boolean;
 }
 
+export interface CmOptimizeProgress {
+  stage: 'screening' | 'round1' | 'round2' | 'round3' | 'done';
+  label: string;
+  completedUnits: number;
+  totalUnits: number;
+  candidateCount: number;
+  bestWinRate?: number;
+}
+
+export interface CmOptimizeResult {
+  screen: CmScreenResult;
+  topComps: CmCompEval[];
+  totalCompsTested: number;
+  elapsedMs: number;
+}
+
 /** Wilson 95% confidence interval for win rate [low, high] in 0..1. */
 export function wilsonCI95(wins: number, n: number): [number, number] {
   if (n <= 0) return [0, 0];
@@ -104,7 +178,7 @@ export function wilsonCI95(wins: number, n: number): [number, number] {
 /** Merge worker shards for the same CmComp (when splitting races across workers). */
 export function mergeCmCompEvals(shards: CmCompEval[]): CmCompEval {
   if (shards.length === 0) {
-    throw new Error("Cannot merge empty CmCompEval shard list");
+    throw new Error('Cannot merge empty CmCompEval shard list');
   }
   const first = shards[0];
   const merged: CmCompEval = {
@@ -140,13 +214,13 @@ export function mergeCmCompEvals(shards: CmCompEval[]): CmCompEval {
 
 /** Compute observed style distribution for a tier band on the client. */
 export function computeStyleMix(preset: CmPreset, tier: CmTier) {
-  const band = tier === "open" ? "graded_b" : tier;
+  const band = tier === 'open' ? 'graded_b' : tier;
   const teams = preset.teams.filter((t) => t.band === band);
   const counts = { runaway: 0, front: 0, pace: 0, late: 0, end: 0, debuffer: 0, total: 0 };
   for (const t of teams) {
     for (const m of t.members) {
       counts.total++;
-      if (m.role === "debuffer") counts.debuffer++;
+      if (m.role === 'debuffer') counts.debuffer++;
       else if (m.isRunaway) counts.runaway++;
       else if (m.style === 1) counts.front++;
       else if (m.style === 2) counts.pace++;
