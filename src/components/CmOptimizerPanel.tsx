@@ -1,8 +1,11 @@
+import { useState } from "react";
+import bundledSkillsRaw from "../data/skills.json";
 import { wilsonCI95, type CmCompEval, type CmOptimizeProgress, type CmOptimizeResult } from "../lib/cmTypes";
-import type { Veteran } from "../types";
+import { APTITUDE_LETTERS, type Skill, type Veteran } from "../types";
 import { GroupedVeteranSelect } from "./CmCustomOpponents";
 import {
   ROLE_LABELS,
+  STYLE_APT_KEYS,
   STYLE_LABELS,
   fmtPct,
   partitionVeteransByCourse,
@@ -11,6 +14,24 @@ import {
 } from "./cmUiUtils";
 import { UmaIcon } from "./UmaIcon";
 import styles from "./CmView.module.css";
+
+type BundledSkillEntry = { name?: string; iconId?: number };
+const BUNDLED_SKILLS = bundledSkillsRaw as Record<string, BundledSkillEntry>;
+
+function skillBadgeKind(sk: Skill): "unique" | "gold" | "white" {
+  if (sk.id < 200000) return "unique";
+  if (sk.id >= 100000000) return "gold";
+  const iconId = BUNDLED_SKILLS[String(sk.id)]?.iconId ?? 0;
+  if (iconId > 0 && iconId % 10 === 2) return "gold";
+  return "white";
+}
+
+function distAptKey(distM: number): { label: string; apt: (v: Veteran) => number } {
+  if (distM <= 1400) return { label: "Short", apt: (v) => v.aptitudes.short };
+  if (distM <= 1800) return { label: "Mile", apt: (v) => v.aptitudes.mile };
+  if (distM <= 2400) return { label: "Med", apt: (v) => v.aptitudes.middle };
+  return { label: "Long", apt: (v) => v.aptitudes.long };
+}
 
 interface Props {
   lockOpen: boolean;
@@ -41,6 +62,25 @@ export function CmOptimizerPanel({
   optResult,
   onSendCompToLab,
 }: Props) {
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+
+  function toggleMember(key: string) {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function toggleCompAll(comp: CmCompEval) {
+    const keys = comp.vetIds.map((vid) => `${comp.id}:${vid}`);
+    const allOpen = keys.every((k) => expandedKeys[k]);
+    setExpandedKeys((prev) => {
+      const next = { ...prev };
+      for (const k of keys) next[k] = !allOpen;
+      return next;
+    });
+  }
+
+  const distInfo = distAptKey(courseDist);
+  const surfLabel = courseGround === 2 ? "Dirt" : "Turf";
+
   const optPct = optProgress
     ? optProgress.stage === "screening"
       ? 10
@@ -156,6 +196,7 @@ export function CmOptimizerPanel({
           <div className={styles.compList}>
             {optResult.topComps.map((comp, rankIdx) => {
               const ci = wilsonCI95(comp.teamWins, comp.races);
+              const allExpanded = comp.vetIds.every((vid) => expandedKeys[`${comp.id}:${vid}`]);
               return (
                 <div key={comp.id} className={styles.compCard}>
                   <div className={styles.compCardTop}>
@@ -167,31 +208,106 @@ export function CmOptimizerPanel({
                         {(ci[1] * 100).toFixed(1)}%
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className={styles.ghostBtn}
-                      onClick={() => onSendCompToLab(comp)}
-                    >
-                      Open in A/B Lab
-                    </button>
+                    <div className={styles.compCardActions}>
+                      <button
+                        type="button"
+                        className={styles.ghostBtn}
+                        onClick={() => toggleCompAll(comp)}
+                      >
+                        {allExpanded ? "Hide details" : "Stats & skills"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.ghostBtn}
+                        onClick={() => onSendCompToLab(comp)}
+                      >
+                        Open in A/B Lab
+                      </button>
+                    </div>
                   </div>
 
                   <div className={styles.compMembers}>
                     {comp.vetIds.map((vid, uIdx) => {
                       const v = vetById.get(vid);
                       const st = comp.styles[uIdx] as StyleNum;
+                      const mKey = `${comp.id}:${vid}`;
+                      const isOpen = Boolean(expandedKeys[mKey]);
+                      const surfApt = v
+                        ? APTITUDE_LETTERS[courseGround === 2 ? v.aptitudes.dirt : v.aptitudes.turf] ?? "?"
+                        : "?";
+                      const distApt = v ? APTITUDE_LETTERS[distInfo.apt(v)] ?? "?" : "?";
+                      const styleApt = v ? APTITUDE_LETTERS[v.aptitudes[STYLE_APT_KEYS[st]]] ?? "?" : "?";
+
                       return (
                         <div key={vid} className={styles.compMemberChip}>
-                          {v ? <UmaIcon cardId={v.cardId} name={v.name} size="sm" /> : null}
-                          <div className={styles.compMemberMeta}>
-                            <span className={styles.compMemberName}>{v ? v.name : `Veteran #${vid}`}</span>
-                            <span className={styles.compMemberStats}>
-                              <span className={styles.rolePill}>{STYLE_LABELS[st]}</span>{" "}
-                              Win {fmtPct(comp.memberWins[uIdx], comp.races)} · Top3{" "}
-                              {fmtPct(comp.memberTop3[uIdx], comp.races)} · HP{" "}
-                              {fmtPct(comp.memberHpSurvived[uIdx], comp.races)}
-                            </span>
+                          <div className={styles.compMemberMain}>
+                            {v ? <UmaIcon cardId={v.cardId} name={v.name} size="sm" /> : null}
+                            <div className={styles.compMemberMeta}>
+                              <div className={styles.compMemberTitleRow}>
+                                <span className={styles.compMemberName}>{v ? v.name : `Veteran #${vid}`}</span>
+                                {v ? (
+                                  <span
+                                    className={styles.ratingBadge}
+                                    title="In-game evaluation rating (rankScore)"
+                                  >
+                                    {v.rankScore.toLocaleString()} <small>RTG</small>
+                                  </span>
+                                ) : null}
+                              </div>
+                              <span className={styles.compMemberStats}>
+                                <span className={styles.rolePill}>{STYLE_LABELS[st]}</span>{" "}
+                                Win {fmtPct(comp.memberWins[uIdx], comp.races)} · Top3{" "}
+                                {fmtPct(comp.memberTop3[uIdx], comp.races)} · HP{" "}
+                                {fmtPct(comp.memberHpSurvived[uIdx], comp.races)}
+                              </span>
+                              {v ? (
+                                <button
+                                  type="button"
+                                  className={styles.memberToggleBtn}
+                                  onClick={() => toggleMember(mKey)}
+                                  aria-expanded={isOpen}
+                                >
+                                  {isOpen ? "▴ Hide details" : `▾ Stats & skills (${v.skills.length})`}
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
+
+                          {v && isOpen ? (
+                            <div className={styles.memberDetails}>
+                              <div className={styles.statGrid}>
+                                <span>Spd <strong>{v.speed}</strong></span>
+                                <span>Sta <strong>{v.stamina}</strong></span>
+                                <span>Pow <strong>{v.power}</strong></span>
+                                <span>Gut <strong>{v.guts}</strong></span>
+                                <span>Wit <strong>{v.wit}</strong></span>
+                              </div>
+                              <div className={styles.aptRow}>
+                                <span>{surfLabel} <strong>{surfApt}</strong></span>
+                                <span>{distInfo.label} <strong>{distApt}</strong></span>
+                                <span>{STYLE_LABELS[st]} <strong>{styleApt}</strong></span>
+                                <span>Spurt <strong>{fmtPct(comp.memberFullSpurt[uIdx], comp.races)}</strong></span>
+                                <span>Unique <strong>{fmtPct(comp.memberUniqueProcs[uIdx], comp.races)}</strong></span>
+                              </div>
+                              <ul className={styles.skillList}>
+                                {v.skills.map((sk, skIdx) => {
+                                  const kind = skillBadgeKind(sk);
+                                  const displayName =
+                                    sk.name?.trim() ||
+                                    BUNDLED_SKILLS[String(sk.id)]?.name ||
+                                    `Skill #${sk.id}`;
+                                  return (
+                                    <li key={`${sk.id}-${skIdx}`} className={styles.skillItem}>
+                                      <span className={`${styles.skillName} ${styles[`skill_${kind}`]}`}>
+                                        {displayName}
+                                      </span>
+                                      <span className={styles.skillLevel}>Lv.{sk.level}</span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                          ) : null}
                         </div>
                       );
                     })}

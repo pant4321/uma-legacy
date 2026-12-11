@@ -520,15 +520,139 @@
   gap: 0.55rem;
 }
 
-.compMemberChip {
+.compCardActions {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.compMemberChip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
   background: #10151e;
   border: 1px solid #212a39;
   border-radius: 8px;
-  padding: 0.45rem 0.6rem;
+  padding: 0.5rem 0.65rem;
   min-width: 0;
+}
+
+.compMemberMain {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.compMemberTitleRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.ratingBadge {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #f3d285;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ratingBadge small {
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: #a9925c;
+}
+
+.memberToggleBtn {
+  align-self: flex-start;
+  margin-top: 0.2rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #7eaef5;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.memberToggleBtn:hover {
+  color: #a7c9fa;
+  text-decoration: underline;
+}
+
+.memberDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-top: 1px solid #1e2736;
+  padding-top: 0.45rem;
+}
+
+.statGrid,
+.aptRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  font-size: 0.74rem;
+  color: #92a6c0;
+}
+
+.statGrid strong,
+.aptRow strong {
+  color: #e6eefb;
+  font-weight: 600;
+}
+
+.skillList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.skillItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-size: 0.74rem;
+  padding: 0.14rem 0.35rem;
+  border-radius: 4px;
+  background: #141b27;
+}
+
+.skillName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill_unique {
+  color: #f2a7df;
+  font-weight: 600;
+}
+
+.skill_gold {
+  color: #f6ce6b;
+  font-weight: 600;
+}
+
+.skill_white {
+  color: #d6e2f2;
+}
+
+.skillLevel {
+  font-size: 0.69rem;
+  color: #7f94b0;
+  flex-shrink: 0;
 }
 
 .compMemberMeta {

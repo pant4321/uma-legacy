@@ -418,4 +418,58 @@ describe("cmUiUtils course grouping", () => {
     expect(eligible.map((v) => v.id)).toEqual([1]);
     expect(other.map((v) => v.id)).toEqual([2, 3]);
   });
+
+  it("retains front_helper in candidate comps when 6+ debuffers are present", () => {
+    const comps = generateCmCandidateComps({
+      aces: [1, 2, 3].map((id) => ({
+        vetId: id,
+        charaId: 100 + id,
+        style: 2 as const,
+        role: "ace" as const,
+        soloWinRate: 0.35,
+        soloTop3Rate: 0.6,
+        soloHpRate: 1,
+        score: 0.5,
+        goldDebuffs: 0,
+        whiteDebuffs: 0,
+        hasRunaway: false,
+        locked: false,
+      })),
+      supports: [
+        ...[10, 11, 12, 13, 14, 15, 16].map((id) => ({
+          vetId: id,
+          charaId: 200 + id,
+          style: 3 as const,
+          role: "debuffer" as const,
+          soloWinRate: 0,
+          soloTop3Rate: 0,
+          soloHpRate: 1,
+          score: 5 - (id - 10) * 0.1,
+          goldDebuffs: 1,
+          whiteDebuffs: 2,
+          hasRunaway: false,
+          locked: false,
+        })),
+        {
+          vetId: 99,
+          charaId: 299,
+          style: 1 as const,
+          role: "front_helper" as const,
+          soloWinRate: 0,
+          soloTop3Rate: 0,
+          soloHpRate: 1,
+          score: 0.9,
+          goldDebuffs: 0,
+          whiteDebuffs: 0,
+          hasRunaway: false,
+          locked: false,
+        },
+      ],
+      screenedPairs: 11,
+      totalVeterans: 11,
+      filteredPoolSize: 50,
+      lowSampleWarning: false,
+    });
+    expect(comps.some((c) => c.vetIds.includes(99))).toBe(true);
+  });
 });

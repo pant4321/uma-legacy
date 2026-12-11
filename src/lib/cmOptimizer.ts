@@ -69,7 +69,19 @@ export function generateCmCandidateComps(
   }
 
   const aces = screen.aces.filter((c) => !lockedIds.has(c.vetId)).slice(0, 10);
-  const supports = screen.supports.filter((c) => !lockedIds.has(c.vetId)).slice(0, 6);
+  const unlockedSupports = screen.supports.filter((c) => !lockedIds.has(c.vetId));
+  // Ensure front_helper / runaway roles aren't crowded out when a roster has 6+ debuffers.
+  const frontOrRunaway = unlockedSupports.filter(
+    (c) => c.role === 'front_helper' || c.role === 'runaway',
+  );
+  const pickedSupportIds = new Set<number>();
+  const supports: ScreenedCandidate[] = [];
+  for (const c of [...unlockedSupports.slice(0, 4), ...frontOrRunaway.slice(0, 2), ...unlockedSupports]) {
+    if (pickedSupportIds.has(c.vetId)) continue;
+    pickedSupportIds.add(c.vetId);
+    supports.push(c);
+    if (supports.length >= 6) break;
+  }
 
   const seen = new Set<string>();
   const scored: Array<{ comp: CmComp; prior: number }> = [];
@@ -214,9 +226,9 @@ export async function runCmOptimize(
       tier: baseOpts.tier,
       lobbyFilter: baseOpts.lobbyFilter,
       parfait: baseOpts.parfait,
-      screenSeeds: 24,
+      screenSeeds: 36,
       seedBase: 500_000,
-      maxAces: 12,
+      maxAces: 14,
       maxSupports: 8,
       customOpponents: baseOpts.customOpponents,
     },

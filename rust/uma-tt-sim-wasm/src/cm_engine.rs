@@ -213,10 +213,10 @@ pub struct CmScreenOptions {
 }
 
 fn default_screen_seeds() -> usize {
-    24
+    36
 }
 fn default_max_aces() -> usize {
-    12
+    14
 }
 fn default_max_supports() -> usize {
     8
@@ -343,7 +343,48 @@ fn open_stam_floor(dist_m: i32) -> i32 {
 
 /// Inspect a veteran's skills against GameData to count gold/unique debuffs,
 /// white debuffs, and whether the veteran holds a Runaway (Oonige, ability_type == 6) skill.
-fn analyze_support_skills(v: &Veteran, data: &GameData) -> (usize, usize, bool) {
+fn course_distance_type(dist_m: i32) -> i32 {
+    if dist_m <= 1400 {
+        1
+    } else if dist_m <= 1800 {
+        2
+    } else if dist_m <= 2400 {
+        3
+    } else {
+        4
+    }
+}
+
+fn cond_matches_key_value(cond: &str, key: &str, expected: i32) -> bool {
+    let eq_prefix = format!("{key}==");
+    if cond.contains(&eq_prefix) && !cond.contains(&format!("{key}=={expected}")) {
+        return false;
+    }
+    let ne_wanted = format!("{key}!={expected}");
+    if cond.contains(&ne_wanted) {
+        return false;
+    }
+    true
+}
+
+fn cond_or_group_matches_course(expr: &str, course_ground: i32, course_dist_type: i32) -> bool {
+    expr.split('@').any(|clause| {
+        cond_matches_key_value(clause, "distance_type", course_dist_type)
+            && cond_matches_key_value(clause, "ground_type", course_ground)
+    })
+}
+
+fn skill_detail_matches_course(precondition: &str, condition: &str, course_ground: i32, course_dist_type: i32) -> bool {
+    cond_or_group_matches_course(precondition, course_ground, course_dist_type)
+        && cond_or_group_matches_course(condition, course_ground, course_dist_type)
+}
+
+fn analyze_support_skills(
+    v: &Veteran,
+    data: &GameData,
+    course_ground: i32,
+    course_dist_type: i32,
+) -> (usize, usize, bool) {
     let mut gold_debuffs = 0usize;
     let mut white_debuffs = 0usize;
     let mut has_runaway = false;
@@ -354,11 +395,21 @@ fn analyze_support_skills(v: &Veteran, data: &GameData) -> (usize, usize, bool) 
         };
         let mut is_debuff = false;
         for d in &sd.details {
+            let matches_course = skill_detail_matches_course(
+                &d.precondition,
+                &d.condition,
+                course_ground,
+                course_dist_type,
+            );
             for ab in &d.abilities {
-                if ab.ability_type == 6 {
+                if ab.ability_type == 6 && matches_course {
                     has_runaway = true;
                 }
-                if ab.ability_type != 0 && ab.target_type != 1 && ab.float_ability_value < 0 {
+                if ab.ability_type != 0
+                    && ab.target_type != 1
+                    && ab.float_ability_value < 0
+                    && matches_course
+                {
                     is_debuff = true;
                 }
             }
@@ -633,29 +684,21 @@ fn build_crn_schedule(
 
 /// Pareto dominance check for two veterans of the same `(chara_id, style)`:
 /// returns true if `a` strictly dominates `b` on speed, stamina, power, wit, and rank_score.
-fn dominates_cm(a: &Veteran, b: &Veteran, ground: i32, dist_m: i32, style: i32) -> bool {
-    let a_surf = vet_surface_apt(a, ground);
-    let b_surf = vet_surface_apt(b, ground);
-    let a_dist = vet_dist_apt(a, dist_m);
-    let b_dist = vet_dist_apt(b, dist_m);
-    let a_st = vet_style_apt(a, style);
-    let b_st = vet_style_apt(b, style);
-
-    let ge = a.speed >= b.speed
-        && a.stamina >= b.stamina
-        && a.power >= b.power
-        && a.wit >= b.wit
-        && a.rank_score >= b.rank_score
-        && a_surf >= b_surf
-        && a_dist >= b_dist
-        && a_st >= b_st;
-    let gt = a.speed > b.speed
-        || a.stamina > b.stamina
-        || a.power > b.power
-        || a.wit > b.wit
-        || a.rank_score > b.rank_score
-        || a_dist > b_dist;
-    ge && gt
+/// Heuristic score for pre-screening Ace candidates before solo simulation.
+/// Rewards Distance S (+1,500 bonus) and course aptitudes so lean CM builds aren't
+/// crowded out by higher-rank Team Trials rating sticks.
+fn cm_prescreen_score(v: &Veteran, ground: i32, dist_m: i32, style: i32) -> i32 {
+    let dist_apt = vet_dist_apt(v, dist_m);
+    let surf_apt = vet_surface_apt(v, ground);
+    let style_apt = vet_style_apt(v, style);
+    let dist_s_bonus = if dist_apt >= 8 { 1500 } else { 0 };
+    let surf_s_bonus = if surf_apt >= 8 { 500 } else { 0 };
+    v.rank_score
+        + dist_apt * 1200
+        + dist_s_bonus
+        + surf_apt * 500
+        + surf_s_bonus
+        + style_apt * 250
 }
 
 /// Stage 1: Screen a full veteran roster into Ace Pool + Support Pool for CM Team Optimization.
@@ -689,10 +732,15 @@ pub fn screen_candidates(
     let locked_map: HashMap<i32, Option<i32>> =
         locked.iter().map(|l| (l.vet_id, l.style)).collect();
 
-    // Analyze support skills once per veteran.
+    let course_dist_type = course_distance_type(course_dist);
+
+    // Analyze course-relevant support skills once per veteran.
     let mut support_info: HashMap<i32, (usize, usize, bool)> = HashMap::new();
     for v in veterans {
-        support_info.insert(v.id, analyze_support_skills(v, data));
+        support_info.insert(
+            v.id,
+            analyze_support_skills(v, data, course_ground, course_dist_type),
+        );
     }
 
     // 1. Gather Support Pool candidates (never pruned by solo win rate):
@@ -763,8 +811,10 @@ pub fn screen_candidates(
         }
     }
 
-    // 2. Build Ace candidate (vet, style) pairs with surface/dist >= D (4) + Pareto pre-filter per (chara_id, style).
-    let mut by_chara_style: HashMap<(i32, i32), Vec<&Veteran>> = HashMap::new();
+    // 2. Build Ace candidate (vet, style) pairs with surface/dist >= D (4).
+    // Group by (card_id, style) so alt costumes (e.g. OG Oguri vs xOguri) never crowd each other out,
+    // and avoid raw-stat Pareto pruning so skill-tuned CM builds aren't dropped by TT stat sticks.
+    let mut by_card_style: HashMap<(i32, i32), Vec<&Veteran>> = HashMap::new();
     for v in veterans {
         let is_locked = locked_map.contains_key(&v.id);
         if !is_locked
@@ -784,52 +834,59 @@ pub fn screen_candidates(
                 .collect()
         };
         for st in styles {
-            by_chara_style.entry((v.chara_id, st)).or_default().push(v);
+            by_card_style.entry((v.card_id, st)).or_default().push(v);
         }
     }
 
     let mut pairs: Vec<(&Veteran, i32)> = Vec::new();
-    for ((_, st), group) in &by_chara_style {
-        // Pareto frontier within (chara_id, style), keeping locked veterans and capping per group to top 3 by rank_score.
-        let mut frontier: Vec<&Veteran> = Vec::new();
-        for &v in group {
+    for ((_, st), group) in &by_card_style {
+        // Keep all locked builds + top 2 builds per (card_id, style) by CM pre-screen score,
+        // plus the highest-distance-aptitude build if it isn't already in the top 2.
+        let mut sorted_group = group.clone();
+        sorted_group.sort_by(|a, b| {
+            let la = locked_map.contains_key(&a.id);
+            let lb = locked_map.contains_key(&b.id);
+            let sa = cm_prescreen_score(a, course_ground, course_dist, *st);
+            let sb = cm_prescreen_score(b, course_ground, course_dist, *st);
+            lb.cmp(&la).then_with(|| sb.cmp(&sa))
+        });
+
+        let mut picked_ids: HashSet<i32> = HashSet::new();
+        let mut non_locked_kept = 0usize;
+        for &v in &sorted_group {
             let is_locked = locked_map.contains_key(&v.id);
-            if is_locked {
-                frontier.push(v);
-                continue;
-            }
-            let dominated = group
-                .iter()
-                .any(|&other| other.id != v.id && dominates_cm(other, v, course_ground, course_dist, *st));
-            if !dominated {
-                frontier.push(v);
+            if is_locked || non_locked_kept < 2 {
+                if !is_locked {
+                    non_locked_kept += 1;
+                }
+                picked_ids.insert(v.id);
+                pairs.push((v, *st));
             }
         }
-        frontier.sort_by(|a, b| {
-            locked_map
-                .contains_key(&b.id)
-                .cmp(&locked_map.contains_key(&a.id))
-                .then_with(|| b.rank_score.cmp(&a.rank_score))
-        });
-        frontier.truncate(3);
-        for v in frontier {
-            pairs.push((v, *st));
+        // Preserve the best Distance-aptitude build for this (card_id, style) if missed.
+        if let Some(&best_dist_vet) = sorted_group
+            .iter()
+            .max_by_key(|v| (vet_dist_apt(v, course_dist), v.rank_score))
+        {
+            if !picked_ids.contains(&best_dist_vet.id) {
+                pairs.push((best_dist_vet, *st));
+            }
         }
     }
 
-    // Cap total solo-screened pairs to keep mobile screening snappy (keep all locked + top 48 by heuristic).
+    // Cap total solo-screened pairs (keep all locked + top 72 by CM pre-screen heuristic).
     pairs.sort_by(|(a, sa), (b, sb)| {
         let la = locked_map.contains_key(&a.id);
         let lb = locked_map.contains_key(&b.id);
-        let ha = a.rank_score + vet_dist_apt(a, course_dist) * 400 + vet_style_apt(a, *sa) * 200;
-        let hb = b.rank_score + vet_dist_apt(b, course_dist) * 400 + vet_style_apt(b, *sb) * 200;
+        let ha = cm_prescreen_score(a, course_ground, course_dist, *sa);
+        let hb = cm_prescreen_score(b, course_ground, course_dist, *sb);
         lb.cmp(&la).then_with(|| hb.cmp(&ha))
     });
     let locked_count = pairs
         .iter()
         .filter(|(v, _)| locked_map.contains_key(&v.id))
         .count();
-    let max_pairs = 48usize.max(locked_count + 12);
+    let max_pairs = 72usize.max(locked_count + 16);
     if pairs.len() > max_pairs {
         pairs.truncate(max_pairs);
     }
@@ -970,10 +1027,9 @@ pub fn screen_candidates(
         }
     }
 
-    // Also ensure top-1 non-Runaway Front helper is available in supports (for pushing Runaways / Front Spot Struggle)
-    // if not already present in supports.
-    let mut best_front_helper: Option<&Veteran> = None;
-    let mut best_front_val = -1i32;
+    // Ensure top-2 distinct-character non-Runaway Front helpers are available in supports
+    // (for Front Spot Struggle / Position Keep synergy even when a Front underperforms solo).
+    let mut front_helpers: Vec<(&Veteran, i32)> = Vec::new();
     for v in veterans {
         let (_, _, has_runaway) = support_info[&v.id];
         if has_runaway || support_vet_ids.contains(&v.id) {
@@ -985,13 +1041,18 @@ pub fn screen_candidates(
         {
             continue;
         }
-        let val = v.speed + v.wit + v.aptitudes.nige * 150;
-        if val > best_front_val {
-            best_front_val = val;
-            best_front_helper = Some(v);
-        }
+        let val = v.speed + v.wit + vet_dist_apt(v, course_dist) * 250 + v.aptitudes.nige * 150;
+        front_helpers.push((v, val));
     }
-    if let Some(fh) = best_front_helper {
+    front_helpers.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut fh_charas: HashSet<i32> = HashSet::new();
+    for (fh, val) in front_helpers {
+        if fh_charas.len() >= 2 {
+            break;
+        }
+        if !fh_charas.insert(fh.chara_id) {
+            continue;
+        }
         let (gold_d, white_d, _) = support_info[&fh.id];
         kept_supports.push(ScreenedCandidate {
             vet_id: fh.id,
@@ -1001,7 +1062,7 @@ pub fn screen_candidates(
             solo_win_rate: 0.0,
             solo_top3_rate: 0.0,
             solo_hp_rate: 1.0,
-            score: (best_front_val as f64) / 3000.0,
+            score: (val as f64) / 4000.0,
             gold_debuffs: gold_d,
             white_debuffs: white_d,
             has_runaway: false,
@@ -1246,6 +1307,18 @@ mod tests {
     }
 
     #[test]
+    fn course_condition_filter_blocks_wrong_distance_debuffs() {
+        // Medium Turf (ground=1, dist_type=3)
+        assert!(skill_detail_matches_course("", "distance_type==3&phase==2", 1, 3));
+        assert!(skill_detail_matches_course("", "distance_type==2@distance_type==3", 1, 3));
+        assert!(!skill_detail_matches_course("", "distance_type==1&phase==2", 1, 3));
+        assert!(!skill_detail_matches_course("ground_type==2", "phase==2", 1, 3));
+        assert!(!skill_detail_matches_course("", "distance_type==3&ground_type==2@distance_type==1&ground_type==1", 1, 3));
+        assert!(!skill_detail_matches_course("", "distance_type!=3&phase==2", 1, 3));
+        assert!(skill_detail_matches_course("", "phase>=2", 1, 3));
+    }
+
+    #[test]
     fn open_debuffer_scaling_preserves_skills() {
         let m = CmPresetMember {
             card_id: 101101,
@@ -1360,7 +1433,7 @@ mod tests {
         assert!(!res.aces.is_empty(), "Expected non-empty Ace pool");
         assert!(res.aces.len() <= 12);
         assert!(!res.supports.is_empty(), "Expected Support pool to auto-detect debuffers/front helper");
-        assert!(res.screened_pairs > 0 && res.screened_pairs <= 48);
+        assert!(res.screened_pairs > 0 && res.screened_pairs <= 72);
         println!(
             "Screened {} pairs from {} vets -> {} aces (top score {:.3}), {} supports (roles: {:?})",
             res.screened_pairs,
