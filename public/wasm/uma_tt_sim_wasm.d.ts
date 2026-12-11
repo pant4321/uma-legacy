@@ -2,6 +2,11 @@
 /* eslint-disable */
 
 /**
+ * Evaluate a batch of 3-Uma Champions Meeting compositions using Common Random Numbers (CRN).
+ */
+export function cm_eval_comp_batch(veterans_json: string, comps_json: string, preset_json: string, opts_json: string): string;
+
+/**
  * Initialize the WASM simulator from the gzipped `tt_sim_data.bin.gz` bytes.
  */
 export function init_sim_data(packed_gz: Uint8Array | number[]): string;
@@ -45,6 +50,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly cm_eval_comp_batch: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly init_sim_data: (a: number, b: number) => [number, number, number, number];
     readonly optimize_team: (a: number, b: number) => [number, number, number, number];
     readonly pick_finalists: (a: number, b: number, c: number, d: number) => [number, number, number, number];
@@ -55,9 +61,9 @@ export interface InitOutput {
     readonly verify_finalist: (a: number, b: number) => [number, number, number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
-    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_start: () => void;
 }
 

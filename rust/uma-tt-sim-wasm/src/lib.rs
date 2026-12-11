@@ -1,4 +1,5 @@
 pub mod packed;
+pub mod cm_engine;
 pub mod sim_engine;
 
 #[cfg(target_arch = "wasm32")]
@@ -149,5 +150,27 @@ mod wasm_api {
             serde_json::from_str(req_json).map_err(|e| JsValue::from_str(&format!("bad OptimizeRequest: {e}")))?;
         let res = sim_engine::run_optimize_team(&req, &st.data, &st.courses);
         serde_json::to_string(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Evaluate a batch of 3-Uma Champions Meeting compositions using Common Random Numbers (CRN).
+    #[wasm_bindgen]
+    pub fn cm_eval_comp_batch(
+        veterans_json: &str,
+        comps_json: &str,
+        preset_json: &str,
+        opts_json: &str,
+    ) -> Result<String, JsValue> {
+        let st = get_state()?;
+        let veterans: Vec<Veteran> = serde_json::from_str(veterans_json)
+            .map_err(|e| JsValue::from_str(&format!("bad veterans: {e}")))?;
+        let comps: Vec<crate::cm_engine::CmComp> = serde_json::from_str(comps_json)
+            .map_err(|e| JsValue::from_str(&format!("bad comps: {e}")))?;
+        let preset: crate::cm_engine::CmPreset = serde_json::from_str(preset_json)
+            .map_err(|e| JsValue::from_str(&format!("bad preset: {e}")))?;
+        let opts: crate::cm_engine::CmEvalOptions = serde_json::from_str(opts_json)
+            .map_err(|e| JsValue::from_str(&format!("bad opts: {e}")))?;
+        let out = crate::cm_engine::eval_comp_batch(&veterans, &comps, &preset, &opts, &st.data)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 }

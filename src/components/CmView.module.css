@@ -1,0 +1,415 @@
+.wrap {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.presetBar {
+  padding: 0.75rem 0.9rem;
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.presetTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 0.85rem;
+}
+
+.presetName {
+  color: #f0f6ff;
+  font-size: 1rem;
+}
+
+.presetMeta {
+  color: #9bb0ca;
+  font-size: 0.84rem;
+}
+
+.presetStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  color: #8fa3bd;
+  font-size: 0.8rem;
+}
+
+.mixLine {
+  color: #cbd5e1;
+}
+
+.presetErrorRow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.errorText {
+  color: #f0a3a3;
+  font-size: 0.85rem;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 0.9rem;
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+}
+
+.controlGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.checkGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.label,
+.smallLabel {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8fa3bd;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid #2e3d54;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.segBtn {
+  border: 0;
+  background: transparent;
+  color: #b5c2d3;
+  padding: 0.32rem 0.6rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.segOn {
+  background: #223552;
+  color: #f0f6ff;
+  font-weight: 600;
+}
+
+.selectInput {
+  background: #0c1016;
+  border: 1px solid #2e3d54;
+  border-radius: 6px;
+  color: #e8edf4;
+  padding: 0.32rem 0.5rem;
+  font-size: 0.83rem;
+  max-width: 100%;
+}
+
+.runBtn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid #3c7dd9;
+  background: #1d4e9e;
+  color: #f5f9ff;
+  border-radius: 7px;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.runBtn:hover:not(:disabled) {
+  background: #2560bf;
+}
+
+.runBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ghostBtn {
+  border: 1px solid #2e3d54;
+  background: #17202e;
+  color: #cfe0f5;
+  border-radius: 6px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.spinner {
+  width: 0.78rem;
+  height: 0.78rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #ffffff;
+  animation: cmSpin 0.75s linear infinite;
+}
+
+@keyframes cmSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.slotGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.75rem;
+}
+
+.slotCard,
+.swapBox,
+.memberCard,
+.kpiCard,
+.tableWrap {
+  background: #121821;
+  border: 1px solid #243044;
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+}
+
+.slotHeader,
+.swapHeader,
+.memberHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.slotTitle {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8bb4e8;
+  font-weight: 600;
+}
+
+.slotMeta {
+  font-size: 0.78rem;
+  color: #9bb0ca;
+}
+
+.slotBody {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+
+.slotControls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.styleRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.swapBody {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.progressBox {
+  padding: 0.65rem 0.85rem;
+  background: #13253a;
+  border: 1px solid #2c5282;
+  border-radius: 8px;
+  font-size: 0.83rem;
+  color: #cfe4fc;
+}
+
+.progressRow {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.4rem;
+}
+
+.progressTrack {
+  height: 6px;
+  background: #0c141f;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  background: #4c8bf5;
+  transition: width 140ms ease;
+}
+
+.warnBanner {
+  padding: 0.6rem 0.85rem;
+  background: #231c12;
+  border: 1px solid #6b4f24;
+  border-radius: 8px;
+  color: #f4d39c;
+  font-size: 0.83rem;
+}
+
+.errorBanner {
+  padding: 0.6rem 0.85rem;
+  background: #2a1417;
+  border: 1px solid #6e2b33;
+  border-radius: 8px;
+  color: #f7b5bc;
+  font-size: 0.83rem;
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+}
+
+.kpiCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kpiLabel {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8fa3bd;
+}
+
+.kpiValue {
+  font-size: 1.55rem;
+  color: #f0f6ff;
+}
+
+.kpiSub {
+  font-size: 0.79rem;
+  color: #9bb0ca;
+}
+
+.deltaPos {
+  color: #7ee2a8;
+}
+
+.deltaNeg {
+  color: #f28b94;
+}
+
+.memberGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.75rem;
+}
+
+.memberCardSwap {
+  border-color: #3c69a8;
+}
+
+.swapBadge {
+  font-size: 0.7rem;
+  padding: 0.12rem 0.42rem;
+  border-radius: 4px;
+  background: #1b365d;
+  color: #9dc4f9;
+  font-weight: 600;
+}
+
+.memberName {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: #f0f6ff;
+  margin-bottom: 0.5rem;
+}
+
+.metricRows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.75rem;
+  font-size: 0.81rem;
+  color: #9bb0ca;
+}
+
+.metricRows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.metricRows strong {
+  color: #e8edf4;
+}
+
+.swapCompare {
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed #2e3d54;
+}
+
+.swapCompareHead {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #9dc4f9;
+  margin-bottom: 0.4rem;
+}
+
+.tableTitle {
+  margin: 0 0 0.55rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8fa3bd;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 0.42rem 0.5rem;
+  border-bottom: 1px solid #1e2838;
+}
+
+.table th {
+  color: #8fa3bd;
+  font-weight: 600;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}

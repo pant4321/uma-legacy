@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloudAccountBar, DEFAULT_CLOUD_API_ORIGIN } from "./components/CloudAccountBar";
+import { CmView } from "./components/CmView";
 import { FilterPanel } from "./components/FilterPanel";
 import { HorseGrid } from "./components/HorseGrid";
 import {
@@ -24,11 +25,13 @@ import { registerWindowApi } from "./lib/windowApi";
 import type { FilterState, SparkFocus, Veteran } from "./types";
 import styles from "./App.module.css";
 
-type AppTab = "legacy" | "tt";
+type AppTab = "legacy" | "tt" | "cm";
 
 function initialTabFromUrl(): AppTab {
   const tab = new URLSearchParams(window.location.search).get("tab");
-  return tab === "tt" || tab === "team-trials" ? "tt" : "legacy";
+  if (tab === "tt" || tab === "team-trials") return "tt";
+  if (tab === "cm" || tab === "champions-meeting") return "cm";
+  return "legacy";
 }
 
 export default function App() {
@@ -231,6 +234,15 @@ export default function App() {
             >
               Team Trials
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "cm"}
+              className={`${styles.navTab} ${activeTab === "cm" ? styles.navTabOn : ""}`}
+              onClick={() => setActiveTab("cm")}
+            >
+              Champions Meeting
+            </button>
           </nav>
         </div>
         <div className={styles.barActions}>
@@ -252,6 +264,13 @@ export default function App() {
           veterans={veterans}
           config={ttConfig}
           onConfigChange={setTtConfig}
+        />
+      ) : activeTab === "cm" ? (
+        <CmView
+          veterans={veterans}
+          apiOrigin={
+            syncUrl ? (() => { try { return new URL(syncUrl).origin; } catch { return DEFAULT_CLOUD_API_ORIGIN; } })() : DEFAULT_CLOUD_API_ORIGIN
+          }
         />
       ) : (
         <>

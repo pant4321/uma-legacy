@@ -25,6 +25,7 @@ type WasmModule = {
   verify_finalist: (reqJson: string) => string;
   score_team: (reqJson: string) => string;
   optimize_team: (reqJson: string) => string;
+  cm_eval_comp_batch: (veteransJson: string, compsJson: string, presetJson: string, optsJson: string) => string;
 };
 
 let wasmMod: WasmModule | null = null;
@@ -75,6 +76,14 @@ self.onmessage = async (ev: MessageEvent) => {
           break;
         case 'optimize_team':
           result = wasmMod.optimize_team(payload.reqJson);
+          break;
+        case 'cm_eval_comp_batch':
+          result = wasmMod.cm_eval_comp_batch(
+            payload.veteransJson,
+            payload.compsJson,
+            payload.presetJson,
+            payload.optsJson,
+          );
           break;
         default:
           throw new Error(`Unknown worker message type: ${type}`);
