@@ -144,7 +144,7 @@ async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHan
       for (const w of createdWorkers) w.terminate('Worker crashed');
     };
     poolPromise = (async () => {
-      onProgress?.({ stage: 'loading', label: 'Loading race data (~3 MB, first run only)…', pct: 5 });
+      onProgress?.({ stage: 'loading', label: 'Loading race data (~3.8 MB, first run only)…', pct: 5 });
       const wasmJsUrl = assetUrl('wasm/uma_tt_sim_wasm.js');
       const wasmBgUrl = assetUrl('wasm/uma_tt_sim_wasm_bg.wasm');
       const dataUrl = assetUrl('wasm/tt_sim_data.bin.gz');

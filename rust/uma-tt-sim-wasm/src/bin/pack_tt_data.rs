@@ -26,7 +26,7 @@ fn main() {
     let mut tt_courses = 0usize;
 
     for (&cid, cs) in &data.master.race_course_set {
-        let is_tt = (cs.ground == 2 && (1600..=1800).contains(&cs.distance))
+        let is_tt = (cs.ground == 2 && (1000..=2600).contains(&cs.distance))
             || (cs.ground == 1 && (1000..=3600).contains(&cs.distance));
         if !is_tt {
             continue;
