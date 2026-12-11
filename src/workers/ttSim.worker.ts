@@ -1,7 +1,15 @@
 /// <reference lib="webworker" />
 
 type WasmModule = {
-  default: (input?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module) => Promise<unknown>;
+  default: (
+    input?:
+      | { module_or_path: RequestInfo | URL | Response | BufferSource | WebAssembly.Module }
+      | RequestInfo
+      | URL
+      | Response
+      | BufferSource
+      | WebAssembly.Module,
+  ) => Promise<unknown>;
   init_sim_data: (packedGz: Uint8Array) => string;
   plan_round1: (reqJson: string) => string;
   sim_candidate_batch: (
@@ -25,7 +33,7 @@ async function ensureInit(wasmJsUrl: string, wasmBgUrl: string, dataBytes: Uint8
   if (!wasmMod) {
     // Dynamic ESM import from public/wasm/ works on GitHub Pages subpaths & Vite dev without bundler friction
     const mod = (await import(/* @vite-ignore */ wasmJsUrl)) as WasmModule;
-    await mod.default(wasmBgUrl);
+    await mod.default({ module_or_path: wasmBgUrl });
     wasmMod = mod;
   }
   return wasmMod.init_sim_data(dataBytes);

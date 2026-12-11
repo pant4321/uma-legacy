@@ -819,358 +819,47 @@ pub fn run_optimize_team(
 ) -> TeamSimResponse {
     let screen_seeds = req.screen_seeds.clamp(8, 60);
     let verify_matches = req.verify_matches.clamp(10, 150);
-    let exclude: HashSet<i32> = req.exclude_veteran_ids.iter().copied().collect();
-    let locks_by_track: HashMap<Track, Vec<&LockInput>> = {
-        let mut m: HashMap<Track, Vec<&LockInput>> = HashMap::new();
-        for l in &req.locks {
-            m.entry(l.track).or_default().push(l);
-        }
-        m
-    };
-
-    // Estimate roster's top-15 average rating for Stage 1 opponent scaling
-    let mut top_ratings: Vec<i32> = req.veterans.iter().map(|v| v.rank_score).collect();
-    top_ratings.sort_by(|a, b| b.cmp(a));
-    let est_uma_rating = if !top_ratings.is_empty() {
-        let k = top_ratings.len().min(15);
-        (top_ratings[..k].iter().sum::<i32>() as f64 + req.opp_margin) / k as f64
-    } else {
-        21000.0
-    };
-
-    // Helper: raw skill ceiling (using master_sim.db rarities) for Pareto deduplication
-    let raw_skill_ceiling = |v: &Veteran| -> i32 {
-        let mut tot = 0i32;
-        for sk in &v.skills {
-            if sk.id < 200000 {
-                tot += unique_pts(v.rarity, sk.level) as i32;
-            } else if (900000..1000000).contains(&sk.id) {
-                tot += 500;
-            } else if sk.id >= 100000000 {
-                tot += 1200;
-            } else {
-                let r = data.skills.get(&sk.id).map(|sd| sd.rarity).unwrap_or(1);
-                tot += if matches!(r, 2 | 4 | 5 | 6) { 1200 } else { 500 };
-            }
-        }
-        tot
-    };
-
-    // Pareto deduplication per (track, style, chara_id) across (rank_score, raw_skill_ceiling, speed, wit)
-    // Zero distinct characters are dropped before Round 1 simulation!
-    let mut round1_jobs: Vec<(Track, &Veteran, i32)> = Vec::new();
-    let mut locked_keys: HashSet<(Track, i32, i32)> = HashSet::new();
-
-    for &track in &ALL_TRACKS {
-        let mut pool_set: HashSet<(i32, i32)> = HashSet::new();
-        for st in 1..=4 {
-            let mut by_chara: HashMap<i32, Vec<(&Veteran, i32)>> = HashMap::new();
-            for v in &req.veterans {
-                if exclude.contains(&v.id) { continue; }
-                if track.surface_apt(&v.aptitudes) < 7 || track.dist_apt(&v.aptitudes) < 7 || style_apt(st, &v.aptitudes) < 7 {
-                    continue;
-                }
-                by_chara.entry(v.chara_id).or_default().push((v, raw_skill_ceiling(v)));
-            }
-
-            for (_cid, list) in by_chara {
-                // Keep Pareto-undominated copies of this character on (rank_score, skill_ceiling, speed, wit)
-                let mut undom: Vec<(&Veteran, i32)> = Vec::new();
-                for &(v, sk_c) in &list {
-                    let dominated = list.iter().any(|&(o, o_sk)| {
-                        o.id != v.id
-                            && o.rank_score >= v.rank_score
-                            && o_sk >= sk_c
-                            && o.speed >= v.speed
-                            && o.wit >= v.wit
-                            && (o.rank_score > v.rank_score || o_sk > sk_c || o.speed > v.speed || o.wit > v.wit)
-                    });
-                    if !dominated {
-                        undom.push((v, sk_c));
-                    }
-                }
-                // Cap per-character specialists to top 2 by rank_score, top 2 by raw_skill_ceiling,
-                // top 1 by speed, top 1 by wit, plus top 1 balanced (rank_score + raw_skill_ceiling)
-                // so strong hybrids (e.g. #2 rating + #2 skill ceiling) never get squeezed out!
-                let chosen: Vec<&Veteran> = if undom.len() <= 6 {
-                    undom.into_iter().map(|x| x.0).collect()
-                } else {
-                    let mut picked = HashSet::new();
-                    let mut out: Vec<&Veteran> = Vec::new();
-                    let mut by_rt = undom.clone();
-                    by_rt.sort_by_key(|x| std::cmp::Reverse(x.0.rank_score));
-                    for x in by_rt.iter().take(2) { if picked.insert(x.0.id) { out.push(x.0); } }
-
-                    let mut by_sk = undom.clone();
-                    by_sk.sort_by_key(|x| std::cmp::Reverse(x.1));
-                    for x in by_sk.iter().take(2) { if picked.insert(x.0.id) { out.push(x.0); } }
-
-                    let mut by_bal = undom.clone();
-                    by_bal.sort_by_key(|x| std::cmp::Reverse(x.0.rank_score + x.1));
-                    for x in by_bal.iter().take(2) { if picked.insert(x.0.id) { out.push(x.0); } }
-
-                    if let Some(x) = undom.iter().max_by_key(|x| x.0.speed) { if picked.insert(x.0.id) { out.push(x.0); } }
-                    if let Some(x) = undom.iter().max_by_key(|x| x.0.wit) { if picked.insert(x.0.id) { out.push(x.0); } }
-                    out
-                };
-                for v in chosen {
-                    if pool_set.insert((v.id, st)) {
-                        round1_jobs.push((track, v, st));
-                    }
-                }
-            }
-        }
-
-        // Always include locked veterans
-        if let Some(lks) = locks_by_track.get(&track) {
-            for lk in lks {
-                if let Some(v) = req.veterans.iter().find(|x| x.id == lk.veteran_id) {
-                    let styles: Vec<i32> = match lk.style.as_deref().and_then(style_from_str) {
-                        Some(st) => vec![st],
-                        None => (1..=4).filter(|&st| style_apt(st, &v.aptitudes) >= 7).collect(),
-                    };
-                    for st in styles {
-                        locked_keys.insert((track, v.id, st));
-                        if pool_set.insert((v.id, st)) {
-                            round1_jobs.push((track, v, st));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mob_styles = [1, 2, 2, 3, 3, 4];
-    let sim_candidate = |track: Track, v: &Veteran, st: i32, seeds: usize, seed_base: i32| -> f64 {
-        let c_list = &courses[&track];
-        let mut sum_pts = 0.0;
-        for s in 0..seeds {
-            let (course_set_id, course_dist) = c_list[(s * 5 + st as usize) % c_list.len()];
-            let comp = pick_opponent_comp(track, s);
-            let mut horses = Vec::with_capacity(12);
-            horses.push(vet_to_horse(v, st, 1, req.mood));
-            let mut other_styles: Vec<i32> = (1..=4).filter(|&x| x != st).collect();
-            other_styles.truncate(2);
-            for (ti, &os) in other_styles.iter().enumerate() {
-                horses.push(make_scaled_opponent(track, os, est_uma_rating, 0.98, 10 + ti as i32, s));
-            }
-            for oi in 0..3 {
-                horses.push(make_scaled_opponent(track, comp[oi], est_uma_rating, 1.0, oi as i32, s));
-            }
-            for (mi, &ms) in mob_styles.iter().enumerate() {
-                horses.push(make_mob_npc(ms, mi as i32));
-            }
-            let input = RaceInput {
-                random_seed: seed_base + (s as i32) * 97 + st * 11,
-                course_set_id,
-                ground_condition: if s % 10 == 0 { 2 } else { 1 },
-                weather: 1,
-                season: (s % 4) as i32 + 1,
-                time: 2,
-                race_type: 14,
-                horses: horses.clone(),
-                race_instance_id: 0,
-            };
-            let out = simulate(&input, data);
-            let det = score_tt_race(&out, &horses, 1, 0, course_dist, data);
-            sum_pts += det.indiv_pts[0];
-        }
-        sum_pts / seeds as f64
-    };
-
-    // Round 1: Quick real sim (4 seeds) on EVERY Pareto-surviving candidate across ALL characters
-    let r1_seeds = 4usize;
-    let r1_results: Vec<(Track, &Veteran, i32, f64)> = round1_jobs
-        .into_iter()
-        .map(|(track, v, st)| (track, v, st, sim_candidate(track, v, st, r1_seeds, 40000)))
-        .collect();
-
-    // Round 2: Keep top 8 per (track, style) by Round-1 simulated score + rating contribution (plus all locks),
-    // and run full `screen_seeds` (default 20) to cut variance!
-    let mut r2_jobs: Vec<(Track, &Veteran, i32)> = Vec::new();
-    for &track in &ALL_TRACKS {
-        for st in 1..=4 {
-            let mut list: Vec<(&Veteran, f64)> = r1_results
-                .iter()
-                .filter(|(t, _, s, _)| *t == track && *s == st)
-                .map(|(_, v, _, sc)| (*v, *sc + (v.rank_score as f64) * 0.12))
-                .collect();
-            list.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let mut added = HashSet::new();
-            for (v, _) in list.into_iter().take(6) {
-                if added.insert(v.id) {
-                    r2_jobs.push((track, v, st));
-                }
-            }
-            for (t, v, s, _) in &r1_results {
-                if *t == track && *s == st && locked_keys.contains(&(track, v.id, st)) && added.insert(v.id) {
-                    r2_jobs.push((track, *v, st));
-                }
-            }
-        }
-    }
-
-    let screened: Vec<(Track, &Veteran, i32, f64)> = r2_jobs
-        .into_iter()
-        .map(|(track, v, st)| (track, v, st, sim_candidate(track, v, st, screen_seeds, 50000)))
-        .collect();
-
-    // Group screened candidates by track and generate top 24 diverse 3-Uma squads per track
-    let mut by_track: HashMap<Track, Vec<(&Veteran, i32, f64)>> = HashMap::new();
-    for (t, v, st, sc) in screened {
-        by_track.entry(t).or_default().push((v, st, sc));
-    }
-
-    type Squad<'a> = (f64, i32, [i32; 3], [(&'a Veteran, i32, f64); 3]);
-    let mut track_squads: HashMap<Track, Vec<Squad>> = HashMap::new();
-    for &track in &ALL_TRACKS {
-        let mut cands = by_track.remove(&track).unwrap_or_default();
-        cands.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let mut squads: Vec<Squad> = Vec::new();
-        let n = cands.len();
-        let track_locks = locks_by_track.get(&track);
-
-        for i in 0..n {
-            for j in (i + 1)..n {
-                if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
-                for k in (j + 1)..n {
-                    let (c1, c2, c3) = (cands[i], cands[j], cands[k]);
-                    if c3.0.chara_id == c1.0.chara_id || c3.0.chara_id == c2.0.chara_id { continue; }
-
-                    if let Some(lks) = track_locks {
-                        let trio = [c1, c2, c3];
-                        let ok = lks.iter().all(|lk| {
-                            let req_st = lk.style.as_deref().and_then(style_from_str);
-                            trio.iter().any(|c| c.0.id == lk.veteran_id && req_st.is_none_or(|rs| c.1 == rs))
-                        });
-                        if !ok { continue; }
-                    }
-
-                    let uniq_styles = [c1.1, c2.1, c3.1].into_iter().collect::<HashSet<_>>().len();
-                    if !req.allow_dup_style && uniq_styles < 3 { continue; }
-
-                    // Good Positioning adjustment for duplicate styles (since Stage 1 ran each solo)
-                    let dup_penalty = (3 - uniq_styles) as f64 * 1500.0;
-                    let mut trio = [c1, c2, c3];
-                    trio.sort_by(|a, b| b.2.total_cmp(&a.2));
-                    let tb = trio[0].2 * 1.10 + trio[1].2 + trio[2].2 - dup_penalty;
-                    let tr = trio[0].0.rank_score + trio[1].0.rank_score + trio[2].0.rank_score;
-                    let mut cids = [c1.0.chara_id, c2.0.chara_id, c3.0.chara_id];
-                    cids.sort();
-                    squads.push((tb, tr, cids, trio));
-                }
-            }
-        }
-        squads.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut seen = HashSet::new();
-        let mut pruned = Vec::new();
-        for sq in squads {
-            if seen.insert(sq.2) {
-                pruned.push(sq);
-                if pruned.len() >= 22 { break; }
-            }
-        }
-        track_squads.insert(track, pruned);
-    }
-
-    // Global DFS to pick top 3 candidate 15-Uma teams
-    let order = [Track::Dirt, Track::Sprint, Track::Long, Track::Mile, Track::Medium];
-    let support_bonus = (req.support_bonus_pct / 100.0).max(0.0);
-    let mut top_teams: Vec<(f64, HashMap<Track, Vec<SlotInput>>)> = Vec::new();
-
-    fn dfs<'a>(
-        idx: usize,
-        order: &[Track; 5],
-        track_squads: &HashMap<Track, Vec<Squad<'a>>>,
-        used: &mut HashSet<i32>,
-        sum_base: f64,
-        sum_rat: i32,
-        cur: &mut HashMap<Track, Vec<SlotInput>>,
-        opp_margin: f64,
-        support_bonus: f64,
-        top_teams: &mut Vec<(f64, HashMap<Track, Vec<SlotInput>>)>,
-    ) {
-        if idx == 5 {
-            let mult = 1.0 + opponent_bonus(sum_rat, opp_margin) + support_bonus + 0.025;
-            let est = (sum_base + 10000.0) * mult;
-            if top_teams.len() < 3 || est > top_teams.last().unwrap().0 {
-                top_teams.push((est, cur.clone()));
-                top_teams.sort_by(|a, b| b.0.total_cmp(&a.0));
-                top_teams.truncate(3);
-            }
-            return;
-        }
-        let t = order[idx];
-        let cands = &track_squads[&t];
-        if cands.is_empty() {
-            dfs(idx + 1, order, track_squads, used, sum_base, sum_rat, cur, opp_margin, support_bonus, top_teams);
-            return;
-        }
-        for sq in cands {
-            if sq.2.iter().any(|c| used.contains(c)) { continue; }
-            for &c in &sq.2 { used.insert(c); }
-            let slots: Vec<SlotInput> = sq.3
-                .iter()
-                .enumerate()
-                .map(|(i, (v, st, _))| SlotInput {
-                    veteran_id: v.id,
-                    style: style_to_str(*st).to_string(),
-                    is_ace: i == 0,
-                })
-                .collect();
-            cur.insert(t, slots);
-            dfs(idx + 1, order, track_squads, used, sum_base + sq.0, sum_rat + sq.1, cur, opp_margin, support_bonus, top_teams);
-            cur.remove(&t);
-            for &c in &sq.2 { used.remove(&c); }
-        }
-    }
-
-    let mut used = HashSet::new();
-    let mut cur = HashMap::new();
-    dfs(0, &order, &track_squads, &mut used, 0.0, 0, &mut cur, req.opp_margin, support_bonus, &mut top_teams);
-
-    // Stage 2: Run full 15-Uma frame-exact verification on top 3 finalists, then lock [ACE] to true highest avg_indiv_pts!
-    let mut best_res: Option<TeamSimResponse> = None;
+    let r1_plan = plan_round1(req, data);
+    let r1_scores = sim_candidate_batch(
+        &req.veterans,
+        &r1_plan.jobs,
+        r1_plan.est_uma_rating,
+        req.mood,
+        4,
+        40000,
+        data,
+        courses,
+    );
+    let r2_jobs = plan_round2(&req.veterans, &r1_scores, &r1_plan.locked_keys);
+    let r2_scores = sim_candidate_batch(
+        &req.veterans,
+        &r2_jobs,
+        r1_plan.est_uma_rating,
+        req.mood,
+        screen_seeds,
+        50000,
+        data,
+        courses,
+    );
+    let finalists = pick_finalists(req, &r2_scores);
     let is_ceiling = req.mode == "ceiling";
+    let mut best_res: Option<TeamSimResponse> = None;
 
-    for (_, slots) in top_teams {
+    for f in finalists {
         let sreq = ScoreRequest {
             veterans: req.veterans.clone(),
-            slots: slots.clone(),
+            slots: f.slots,
             matches: verify_matches,
             support_bonus_pct: req.support_bonus_pct,
             opp_margin: req.opp_margin,
             mood: req.mood,
         };
-        let mut res = run_score_team(&sreq, data, courses);
-        // Re-check if a non-Ace runner actually averaged higher indiv_pts; if so, swap Ace and re-score cleanly
-        let mut ace_changed = false;
-        let mut adjusted_slots = slots;
-        for (&t, tr) in &res.tracks {
-            if let Some((best_i, _)) = tr.runners.iter().enumerate().max_by_key(|(_, r)| r.avg_indiv_pts) {
-                if !tr.runners[best_i].is_ace {
-                    ace_changed = true;
-                    if let Some(sl) = adjusted_slots.get_mut(&t) {
-                        for (idx, item) in sl.iter_mut().enumerate() {
-                            item.is_ace = idx == best_i;
-                        }
-                    }
-                }
-            }
-        }
-        if ace_changed {
-            let sreq2 = ScoreRequest {
-                veterans: req.veterans.clone(),
-                slots: adjusted_slots,
-                matches: verify_matches,
-                support_bonus_pct: req.support_bonus_pct,
-                opp_margin: req.opp_margin,
-                mood: req.mood,
-            };
-            res = run_score_team(&sreq2, data, courses);
-        }
+        let res = verify_finalist_with_auto_ace(&sreq, data, courses);
         let metric = if is_ceiling { res.p90_score } else { res.mean_score };
-        let prev_metric = best_res.as_ref().map(|b| if is_ceiling { b.p90_score } else { b.mean_score }).unwrap_or(-1);
+        let prev_metric = best_res
+            .as_ref()
+            .map(|b| if is_ceiling { b.p90_score } else { b.mean_score })
+            .unwrap_or(-1);
         if metric > prev_metric {
             best_res = Some(res);
         }
@@ -1359,7 +1048,7 @@ pub fn plan_round1(
                     for v in list.into_iter().take(per_cs_limit) {
                         if pool_set.insert((v.id, st)) {
                             let job = CandidateJob { track, veteran_id: v.id, style: st };
-                            locked_keys.push(job);
+                            locked_keys.push(job.clone());
                             jobs.push(job);
                         }
                     }
@@ -1555,44 +1244,49 @@ pub fn pick_finalists(
         cands_by_track.insert(track, filtered);
     }
 
+    fn push_if_valid<'a>(
+        items: Vec<Cand<'a>>,
+        out: &mut Vec<Squad<'a>>,
+        locks: &[&LockInput],
+        enforce_dup: bool,
+    ) {
+        if enforce_dup
+            && items.len() == 3
+            && (items[0].1 == items[1].1 || items[0].1 == items[2].1 || items[1].1 == items[2].1)
+        {
+            return;
+        }
+        for lk in locks {
+            let req_st = lk.style.as_deref().and_then(style_from_str);
+            if !items.iter().any(|x| x.0.id == lk.veteran_id && req_st.map_or(true, |s| s == x.1)) {
+                return;
+            }
+        }
+        let mut styles_set = [false; 5];
+        for x in &items {
+            styles_set[x.1 as usize] = true;
+        }
+        let n_st = styles_set.iter().filter(|&&b| b).count();
+        let style_bonus = match n_st {
+            3 => 3000.0,
+            2 => 1000.0,
+            _ => 0.0,
+        };
+        let rating_sum: i32 = items.iter().map(|x| x.0.rank_score).sum();
+        let sum_pts: f64 = items.iter().map(|x| x.2).sum();
+        let best_indiv = items.iter().map(|x| x.2).fold(0.0_f64, f64::max);
+        let miss_penalty = ((3 - items.len()) as f64) * 50000.0;
+        let score = sum_pts + best_indiv * 0.10 + style_bonus + (rating_sum as f64) * 0.14 - miss_penalty;
+        let mut chara_key: Vec<i32> = items.iter().map(|x| x.0.chara_id).collect();
+        chara_key.sort_unstable();
+        out.push(Squad { items, score, rating_sum, chara_key });
+    }
+
     let build_track_squads = |track: Track, sizes: &[usize], enforce_dup: bool| -> Vec<Squad<'_>> {
         let cands = cands_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
         let locks = locks_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
         let n = cands.len();
         let mut raw_squads: Vec<Squad<'_>> = Vec::new();
-
-        let push_if_valid = |items: Vec<Cand<'_>>, out: &mut Vec<Squad<'_>>| {
-            if enforce_dup
-                && items.len() == 3
-                && (items[0].1 == items[1].1 || items[0].1 == items[2].1 || items[1].1 == items[2].1)
-            {
-                return;
-            }
-            for lk in locks {
-                let req_st = lk.style.as_deref().and_then(style_from_str);
-                if !items.iter().any(|x| x.0.id == lk.veteran_id && req_st.map_or(true, |s| s == x.1)) {
-                    return;
-                }
-            }
-            let mut styles_set = [false; 5];
-            for x in &items {
-                styles_set[x.1 as usize] = true;
-            }
-            let n_st = styles_set.iter().filter(|&&b| b).count();
-            let style_bonus = match n_st {
-                3 => 3000.0,
-                2 => 1000.0,
-                _ => 0.0,
-            };
-            let rating_sum: i32 = items.iter().map(|x| x.0.rank_score).sum();
-            let sum_pts: f64 = items.iter().map(|x| x.2).sum();
-            let best_indiv = items.iter().map(|x| x.2).fold(0.0_f64, f64::max);
-            let miss_penalty = ((3 - items.len()) as f64) * 50000.0;
-            let score = sum_pts + best_indiv * 0.10 + style_bonus + (rating_sum as f64) * 0.14 - miss_penalty;
-            let mut chara_key: Vec<i32> = items.iter().map(|x| x.0.chara_id).collect();
-            chara_key.sort_unstable();
-            out.push(Squad { items, score, rating_sum, chara_key });
-        };
 
         for &sz in sizes {
             if sz == 3 && n >= 3 {
@@ -1601,7 +1295,7 @@ pub fn pick_finalists(
                         if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
                         for k in (j + 1)..n {
                             if cands[k].0.chara_id == cands[i].0.chara_id || cands[k].0.chara_id == cands[j].0.chara_id { continue; }
-                            push_if_valid(vec![cands[i], cands[j], cands[k]], &mut raw_squads);
+                            push_if_valid(vec![cands[i], cands[j], cands[k]], &mut raw_squads, locks, enforce_dup);
                         }
                     }
                 }
@@ -1609,12 +1303,12 @@ pub fn pick_finalists(
                 for i in 0..n {
                     for j in (i + 1)..n {
                         if cands[i].0.chara_id == cands[j].0.chara_id { continue; }
-                        push_if_valid(vec![cands[i], cands[j]], &mut raw_squads);
+                        push_if_valid(vec![cands[i], cands[j]], &mut raw_squads, locks, enforce_dup);
                     }
                 }
             } else if sz == 1 && n >= 1 {
                 for i in 0..n {
-                    push_if_valid(vec![cands[i]], &mut raw_squads);
+                    push_if_valid(vec![cands[i]], &mut raw_squads, locks, enforce_dup);
                 }
             } else if sz == 0 && locks.is_empty() {
                 raw_squads.push(Squad {

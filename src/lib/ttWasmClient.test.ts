@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { augmentFallbackR1Jobs, solveFinalistsFromR2, type CandidateScoreItem } from "./ttWasmClient";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  augmentFallbackR1Jobs,
+  computeWorkerCount,
+  resetWasmWorkerPool,
+  runWasmScoreTeam,
+  solveFinalistsFromR2,
+  type CandidateScoreItem,
+} from "./ttWasmClient";
 
 describe("solveFinalistsFromR2", () => {
   it("solves shared-character bottlenecks across tracks even when top-24 combos collide", () => {
@@ -184,5 +191,115 @@ describe("augmentFallbackR1Jobs", () => {
     const { jobs, fallbackJobs } = augmentFallbackR1Jobs({ veterans }, baseJobs);
     expect(fallbackJobs.some((j) => j.track === "sprint" && j.veteranId === 4)).toBe(true);
     expect(jobs.some((j) => j.track === "mile" && j.veteranId === 16)).toBe(false);
+  });
+});
+
+describe("computeWorkerCount and pool crash recovery", () => {
+  afterEach(() => {
+    resetWasmWorkerPool();
+    vi.unstubAllGlobals();
+  });
+
+  it("caps worker count on mobile, touch, and low-RAM devices while allowing up to 8 on desktop", () => {
+    expect(
+      computeWorkerCount({
+        hardwareConcurrency: 8,
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+        maxTouchPoints: 5,
+      }),
+    ).toBe(2);
+
+    // iPadOS desktop-mode Safari reports Macintosh UA with maxTouchPoints > 1
+    expect(
+      computeWorkerCount({
+        hardwareConcurrency: 8,
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        maxTouchPoints: 5,
+      }),
+    ).toBe(2);
+
+    expect(
+      computeWorkerCount({
+        hardwareConcurrency: 12,
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        maxTouchPoints: 10,
+        deviceMemory: 8,
+      }),
+    ).toBe(4);
+
+    expect(
+      computeWorkerCount({
+        hardwareConcurrency: 16,
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        maxTouchPoints: 0,
+        deviceMemory: 16,
+      }),
+    ).toBe(8);
+  });
+
+  it("terminates pool and resets poolPromise when a worker crashes post-init", async () => {
+    const created: Array<{
+      onmessage: ((ev: any) => void) | null;
+      onerror: ((ev: any) => void) | null;
+      terminated: boolean;
+      postMessage: (msg: any) => void;
+      terminate: () => void;
+    }> = [];
+
+    let crashNextScoreCall = true;
+
+    class FakeWorker {
+      onmessage: ((ev: any) => void) | null = null;
+      onerror: ((ev: any) => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      terminated = false;
+
+      constructor() {
+        created.push(this);
+      }
+
+      postMessage(msg: { id: number; type: string }) {
+        queueMicrotask(() => {
+          if (this.terminated) return;
+          if (msg.type === "init") {
+            this.onmessage?.({ data: { id: msg.id, ok: true, result: "{}" } });
+          } else if (msg.type === "score_team") {
+            if (crashNextScoreCall) {
+              crashNextScoreCall = false;
+              this.onerror?.({ message: "Out of memory" });
+            } else {
+              this.onmessage?.({ data: { id: msg.id, ok: true, result: JSON.stringify({ meanScore: 123456 }) } });
+            }
+          }
+        });
+      }
+
+      terminate() {
+        this.terminated = true;
+      }
+    }
+
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("window", { location: { href: "https://example.com/uma-legacy/" } });
+    vi.stubGlobal("navigator", {
+      hardwareConcurrency: 4,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+      maxTouchPoints: 5,
+    });
+    vi.stubGlobal("fetch", async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new Uint8Array([0x1f, 0x8b, 0x08, 0x00]).buffer,
+    }));
+
+    // First call initializes pool (2 workers on mobile), then worker[0] crashes on score_team
+    await expect(runWasmScoreTeam({ veterans: [], slots: {} })).rejects.toThrow("Out of memory");
+    expect(created).toHaveLength(2);
+    expect(created.every((w) => w.terminated)).toBe(true);
+
+    // Next call spawns a fresh pool of 2 workers and succeeds
+    const recovered = await runWasmScoreTeam({ veterans: [], slots: {} });
+    expect(recovered.meanScore).toBe(123456);
+    expect(created).toHaveLength(4);
   });
 });

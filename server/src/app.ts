@@ -34,6 +34,7 @@ import {
   compactVeteransForSim,
   formatTeamSimText,
   type SimMood,
+  type TeamSimResponse,
 } from "../../src/lib/ttSim";
 import type { SortKey } from "../../src/types";
 import {
@@ -77,6 +78,32 @@ function resolveOrigin(c: Context, publicOrigin?: string): string {
   return `${proto}://${host}`;
 }
 
+async function memoGetOrCompute<T>(
+  cache: Map<string, T>,
+  inflight: Map<string, Promise<T>>,
+  key: string,
+  compute: () => Promise<T>,
+): Promise<T> {
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const promise = compute()
+    .then((res) => {
+      if (cache.size >= TT_MEMO_MAX) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(key, res);
+      return res;
+    })
+    .finally(() => {
+      inflight.delete(key);
+    });
+  inflight.set(key, promise);
+  return promise;
+}
+
 export function createServerApp(
   db: UmaDatabase,
   calibration: CalibrationService,
@@ -84,6 +111,10 @@ export function createServerApp(
 ) {
   const app = new Hono();
   const ttMemo = new Map<string, TtTeamResult>();
+  const ttSimTeamMemo = new Map<string, TeamSimResponse>();
+  const ttSimTeamInflight = new Map<string, Promise<TeamSimResponse>>();
+  const ttSimScoreMemo = new Map<string, TeamSimResponse>();
+  const ttSimScoreInflight = new Map<string, Promise<TeamSimResponse>>();
   const uiBaseUrl = config.uiBaseUrl || DEFAULT_UI_BASE_URL;
   const primaryHandle = config.primaryHandle.toLowerCase();
   const verifyGoogle = config.verifyGoogleToken ?? verifyGoogleIdToken;
@@ -237,17 +268,34 @@ export function createServerApp(
       if (!config.simApiUrl) {
         extraWarning = "Frame-exact simulator not configured (SIM_API_URL unset); using heuristic optimizer.";
       } else {
+        const simApiUrl = config.simApiUrl;
+        const simMode = mode === "ceiling" ? "ceiling" : "expected";
+        const locks = parseLocksParam(lockRaw);
+        const excludeVeteranIds = parseExcludeParam(excludeRaw);
+        const simMemoKey = JSON.stringify([
+          user.id,
+          stored.updatedAt ?? "",
+          simMode,
+          supportBonusPct,
+          oppMargin,
+          allowDupStyle,
+          mood,
+          locks,
+          excludeVeteranIds,
+        ]);
         try {
-          const simRes = await callSimOptimize(config.simApiUrl, {
-            veterans: compactVeteransForSim(stored.veterans),
-            mode: mode === "ceiling" ? "ceiling" : "expected",
-            supportBonusPct,
-            oppMargin,
-            allowDupStyle,
-            mood,
-            locks: parseLocksParam(lockRaw),
-            excludeVeteranIds: parseExcludeParam(excludeRaw),
-          });
+          const simRes = await memoGetOrCompute(ttSimTeamMemo, ttSimTeamInflight, simMemoKey, () =>
+            callSimOptimize(simApiUrl, {
+              veterans: compactVeteransForSim(stored.veterans),
+              mode: simMode,
+              supportBonusPct,
+              oppMargin,
+              allowDupStyle,
+              mood,
+              locks,
+              excludeVeteranIds,
+            }),
+          );
           if (c.req.query("format") === "text") {
             return c.text(formatTeamSimText(simRes, stored.updatedAt, uiUrl));
           }
@@ -349,15 +397,35 @@ export function createServerApp(
       if (!config.simApiUrl) {
         extraWarning = "Frame-exact simulator not configured (SIM_API_URL unset); using heuristic scorer.";
       } else {
+        const simApiUrl = config.simApiUrl;
+        const canonicalSlots = (["sprint", "mile", "medium", "long", "dirt"] as const).map((tr) => [
+          tr,
+          (slots[tr] ?? []).map((s) => ({
+            veteranId: s.veteranId,
+            style: s.style,
+            isAce: Boolean(s.isAce),
+          })),
+        ]);
+        const scoreMemoKey = JSON.stringify([
+          user.id,
+          stored.updatedAt ?? "",
+          canonicalSlots,
+          matches ?? null,
+          supportBonusPct,
+          oppMargin,
+          mood,
+        ]);
         try {
-          const simRes = await callSimScore(config.simApiUrl, {
-            veterans: compactVeteransForSim(stored.veterans),
-            slots,
-            matches,
-            supportBonusPct,
-            oppMargin,
-            mood,
-          });
+          const simRes = await memoGetOrCompute(ttSimScoreMemo, ttSimScoreInflight, scoreMemoKey, () =>
+            callSimScore(simApiUrl, {
+              veterans: compactVeteransForSim(stored.veterans),
+              slots,
+              matches,
+              supportBonusPct,
+              oppMargin,
+              mood,
+            }),
+          );
           if (c.req.query("format") === "text") {
             return c.text(formatTeamSimText(simRes, stored.updatedAt));
           }
@@ -393,6 +461,8 @@ export function createServerApp(
       const veterans = parseRosterText(body.text);
       const saved = db.saveRoster(user.id, veterans);
       ttMemo.clear();
+      ttSimTeamMemo.clear();
+      ttSimScoreMemo.clear();
       const origin = resolveOrigin(c, config.publicOrigin);
       return c.json({
         ok: true,

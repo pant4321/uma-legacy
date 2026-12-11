@@ -11,8 +11,11 @@ class WorkerHandle {
   private worker: Worker;
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: string) => void; reject: (e: Error) => void }>();
+  private terminated = false;
+  private onCrash?: () => void;
 
-  constructor() {
+  constructor(onCrash?: () => void) {
+    this.onCrash = onCrash;
     this.worker = new Worker(new URL('../workers/ttSim.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent) => {
       const { id, ok, result, error } = ev.data;
@@ -22,13 +25,30 @@ class WorkerHandle {
       if (ok) p.resolve(result);
       else p.reject(new Error(error || 'Race simulation error'));
     };
+    const handleCrash = (message: string) => {
+      if (this.terminated) return;
+      this.rejectAll(message);
+      this.onCrash?.();
+    };
     this.worker.onerror = (ev) => {
-      for (const [, p] of this.pending) p.reject(new Error(ev.message || 'Worker crashed'));
-      this.pending.clear();
+      handleCrash(ev.message || 'Worker crashed');
+    };
+    this.worker.onmessageerror = () => {
+      handleCrash('Worker message deserialization failed');
     };
   }
 
+  private rejectAll(message: string) {
+    if (this.pending.size === 0) return;
+    const err = new Error(message);
+    for (const [, p] of this.pending) p.reject(err);
+    this.pending.clear();
+  }
+
   call(type: string, payload: unknown, transfer?: Transferable[]): Promise<string> {
+    if (this.terminated) {
+      return Promise.reject(new Error('Worker terminated'));
+    }
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       this.pending.set(id, { resolve, reject });
@@ -36,12 +56,63 @@ class WorkerHandle {
     });
   }
 
-  terminate() {
+  terminate(reason = 'Worker terminated') {
+    if (this.terminated) return;
+    this.terminated = true;
+    this.rejectAll(reason);
     this.worker.terminate();
   }
 }
 
+export type WorkerEnvInfo = {
+  hardwareConcurrency?: number;
+  userAgent?: string;
+  maxTouchPoints?: number;
+  deviceMemory?: number;
+};
+
+export function computeWorkerCount(env?: WorkerEnvInfo): number {
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number })
+      : undefined;
+  const hw = env?.hardwareConcurrency ?? nav?.hardwareConcurrency ?? 4;
+  const ua = env?.userAgent ?? nav?.userAgent ?? '';
+  const maxTouchPoints = env?.maxTouchPoints ?? nav?.maxTouchPoints ?? 0;
+  const deviceMemory = env?.deviceMemory ?? nav?.deviceMemory;
+
+  const isMobileUa =
+    /Mobi|Android|iPhone|iPod|iPad/i.test(ua) ||
+    (/Macintosh/i.test(ua) && maxTouchPoints > 1);
+  if (isMobileUa) {
+    return Math.max(2, Math.min(hw, 2));
+  }
+  if (typeof deviceMemory === 'number' && deviceMemory <= 2) {
+    return Math.max(2, Math.min(hw, 2));
+  }
+  if (maxTouchPoints > 0 || (typeof deviceMemory === 'number' && deviceMemory <= 4)) {
+    return Math.max(2, Math.min(hw, 4));
+  }
+  return Math.max(2, Math.min(hw, 8));
+}
+
 let poolPromise: Promise<WorkerHandle[]> | null = null;
+let poolGeneration = 0;
+
+export function resetWasmWorkerPool(reason = 'Worker pool reset'): void {
+  poolGeneration++;
+  const prev = poolPromise;
+  poolPromise = null;
+  if (prev) {
+    void prev
+      .then((workers) => {
+        for (const w of workers) w.terminate(reason);
+      })
+      .catch(() => {
+        // already handled during pool initialization
+      });
+  }
+}
 
 function assetUrl(relPath: string): string {
   const base = (import.meta as any).env?.BASE_URL ?? '/';
@@ -64,7 +135,14 @@ async function ensureGzipBytes(raw: Uint8Array): Promise<Uint8Array> {
 
 async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHandle[]> {
   if (!poolPromise) {
+    const generation = ++poolGeneration;
     let createdWorkers: WorkerHandle[] = [];
+    const resetThisPool = () => {
+      if (poolGeneration === generation) {
+        poolPromise = null;
+      }
+      for (const w of createdWorkers) w.terminate('Worker crashed');
+    };
     poolPromise = (async () => {
       onProgress?.({ stage: 'loading', label: 'Loading race data (~3 MB, first run only)…', pct: 5 });
       const wasmJsUrl = assetUrl('wasm/uma_tt_sim_wasm.js');
@@ -75,9 +153,8 @@ async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHan
       if (!resp.ok) throw new Error(`Failed to fetch race data (${resp.status})`);
       const dataBytes = await ensureGzipBytes(new Uint8Array(await resp.arrayBuffer()));
 
-      const hw = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-      const count = Math.max(2, Math.min(hw, 8));
-      createdWorkers = Array.from({ length: count }, () => new WorkerHandle());
+      const count = computeWorkerCount();
+      createdWorkers = Array.from({ length: count }, () => new WorkerHandle(resetThisPool));
 
       // Stagger worker initialization in pairs to avoid a cold-start WASM memory/CPU spike
       for (let i = 0; i < createdWorkers.length; i += 2) {
@@ -90,8 +167,10 @@ async function getPool(onProgress?: (p: SimProgress) => void): Promise<WorkerHan
       }
       return createdWorkers;
     })().catch((err) => {
-      for (const w of createdWorkers) w.terminate();
-      poolPromise = null;
+      for (const w of createdWorkers) w.terminate('Worker pool initialization failed');
+      if (poolGeneration === generation) {
+        poolPromise = null;
+      }
       throw err;
     });
   }

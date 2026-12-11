@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/sync-pages.mjs && npm run build:sync",
+    "build": "tsc --noEmit && vite build && npm run build:sync",
     "build:sync": "esbuild scripts/sync-cli.ts --bundle --platform=node --format=esm --outfile=scripts/sync.mjs",
     "preview": "vite preview",
     "query": "node scripts/query.mjs",

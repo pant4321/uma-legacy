@@ -20,7 +20,7 @@ umadump exports your Veteran List as JSON. The dump stays in this browser (Index
 
 Live site: https://pant4321.github.io/uma-legacy/
 
-That URL is the production build committed on this branch (`index.html` and `assets/`). Run `npm run build` after UI changes so those files stay current.
+That URL is built from `main` and deployed to GitHub Pages via GitHub Actions.
 
 ## Develop
 

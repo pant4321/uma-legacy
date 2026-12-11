@@ -199,7 +199,7 @@ function createUserMcpServer(deps: {
       inputSchema: {
         mode: MODE_ENUM.optional().describe("expected (default), ceiling (high-roll), or skills_only."),
         statsWeight: STATS_WEIGHT_ENUM.optional().describe("balanced (default) or skills_only."),
-        supportBonusPct: z.number().min(0).max(100).optional().describe("Support Card Bonus % (default 25)."),
+        supportBonusPct: z.number().min(0).max(100).optional().describe("Support Card Bonus % (default 0)."),
         oppMargin: z.number().min(0).max(50000).optional().describe("Opponent score margin assumption (default 5000)."),
         allowDupStyle: z
           .boolean()

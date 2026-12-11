@@ -336,8 +336,17 @@ describe("uma-legacy Oracle server", () => {
       },
     };
 
+    let simOptimizeHits = 0;
+    let simScoreHits = 0;
     const simServer = http.createServer((req, res) => {
-      if (req.method === "POST" && (req.url === "/tt-optimize" || req.url === "/tt-score")) {
+      if (req.method === "POST" && req.url === "/tt-optimize") {
+        simOptimizeHits++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(fakeSim));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/tt-score") {
+        simScoreHits++;
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(fakeSim));
         return;
@@ -362,9 +371,15 @@ describe("uma-legacy Oracle server", () => {
       expect(simHttpJson.meanScore).toBe(950000);
       expect(simHttpJson.uiUrl).toContain("tab=tt");
 
+      // Repeated identical /u/pant/tt-team?engine=sim calls hit the memo cache
+      const simHttpRepeat = await app.request("/u/pant/tt-team?engine=sim&mood=5");
+      expect(simHttpRepeat.status).toBe(200);
+      expect(simOptimizeHits).toBe(1);
+
       const simText = await app.request("/tt-team?engine=sim&format=text");
       expect(simText.status).toBe(200);
       expect(await simText.text()).toContain("Mean Score: 950,000");
+      expect(simOptimizeHits).toBe(2);
 
       const simScoreHttp = await app.request("/u/pant/tt-score", {
         method: "POST",
@@ -373,6 +388,24 @@ describe("uma-legacy Oracle server", () => {
       });
       expect(simScoreHttp.status).toBe(200);
       expect(((await simScoreHttp.json()) as { engine: string }).engine).toBe("sim");
+
+      // Repeated /u/pant/tt-score?engine=sim call hits the memo cache
+      const simScoreRepeat = await app.request("/u/pant/tt-score", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine: "sim", slots: { sprint: [{ veteranId: 1, style: "pace", isAce: false }] } }),
+      });
+      expect(simScoreRepeat.status).toBe(200);
+      expect(simScoreHits).toBe(1);
+
+      // Re-uploading roster invalidates sim memo caches
+      await app.request("/veterans", {
+        method: "PUT",
+        headers: { Authorization: "Bearer test-write-secret", "Content-Type": "application/json" },
+        body: JSON.stringify(sample),
+      });
+      await app.request("/u/pant/tt-team?engine=sim&mood=5");
+      expect(simOptimizeHits).toBe(3);
 
       const mcpSim = await app.request("/u/pant/mcp", {
         method: "POST",
