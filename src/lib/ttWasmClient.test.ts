@@ -284,14 +284,14 @@ describe("computeWorkerCount and pool crash recovery", () => {
     vi.unstubAllGlobals();
   });
 
-  it("caps worker count on mobile, touch, and low-RAM devices while allowing up to 8 on desktop", () => {
+  it("allows eight workers on phones, tablets and desktops while respecting memory limits", () => {
     expect(
       computeWorkerCount({
         hardwareConcurrency: 8,
         userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
         maxTouchPoints: 5,
       }),
-    ).toBe(4);
+    ).toBe(8);
 
     // iPadOS desktop-mode Safari reports Macintosh UA with maxTouchPoints > 1
     expect(
@@ -300,7 +300,10 @@ describe("computeWorkerCount and pool crash recovery", () => {
         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
         maxTouchPoints: 5,
       }),
-    ).toBe(6);
+    ).toBe(8);
+
+    expect(computeWorkerCount({ userAgent: "Android Mobile", hardwareConcurrency: 12, deviceMemory: 8 })).toBe(8);
+    expect(computeWorkerCount({ userAgent: "Android", hardwareConcurrency: 8, deviceMemory: 4 })).toBe(3);
 
     expect(
       computeWorkerCount({

@@ -83,9 +83,9 @@ export function computeWorkerCount(env?: WorkerEnvInfo): number {
   const memory = deviceMemory ?? Infinity;
   if (hw <= 1 || memory <= 2) return 1;
   if (mobile) {
-    // Leave CPU headroom for the UI. Each worker owns a separate WASM heap.
-    const limit = mobile === "tablet" ? 6 : 4;
-    return Math.min(limit, memory <= 4 ? 3 : limit, Math.max(2, Math.floor(hw * 0.75)));
+    // Reserve CPU headroom on smaller devices. Each worker owns a separate WASM heap.
+    const slots = hw >= 8 ? 8 : Math.max(2, Math.floor(hw * 0.75));
+    return Math.min(slots, memory <= 4 ? 3 : 8);
   }
   return Math.min(hw, maxTouchPoints > 0 || memory <= 4 ? 4 : 8);
 }
