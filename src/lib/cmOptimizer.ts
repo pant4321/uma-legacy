@@ -1,3 +1,4 @@
+import type { RunSession } from "./optimizerSession";
 import { optimizerBudget } from "./optimizerBudget";
 import type {
   CmComp,
@@ -191,9 +192,10 @@ export async function runCmOptimize(
   onProgress?: (p: CmOptimizeProgress) => void,
   signal?: AbortSignal,
   workers = 8,
+  session?: RunSession,
 ): Promise<CmOptimizeResult> {
   const t0 = performance.now();
-  const { cmScreen } = optimizerBudget(workers);
+  const { cmScreen } = session?.remember("initial", optimizerBudget(workers)) ?? optimizerBudget(workers);
   const checkAbort = () => {
     if (signal?.aborted) throw new DOMException('CM optimization cancelled', 'AbortError');
   };
@@ -223,10 +225,11 @@ export async function runCmOptimize(
   );
   checkAbort();
 
-  const { cmRounds: [first, second, final] } = optimizerBudget(workers, {
+  const measured = optimizerBudget(workers, {
     races: screen.screenedPairs * cmScreen,
     elapsedMs: performance.now() - t0,
   });
+  const [first, second, final] = (session?.remember("budget", measured) ?? measured).cmRounds;
   const allComps = generateCmCandidateComps(screen, locked, 80);
   if (allComps.length === 0) {
     return { screen, topComps: [], totalCompsTested: 0, elapsedMs: performance.now() - t0 };

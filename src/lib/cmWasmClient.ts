@@ -1,3 +1,4 @@
+import { fingerprint, runBatch, type RunSession } from "./optimizerSession";
 import type { Veteran } from "../types";
 import { runCmOptimize, type CmRunnerBackend, type VeteranLike } from "./cmOptimizer";
 import {
@@ -251,6 +252,7 @@ export async function runCmTeamOptimizer(
   },
   onProgress?: (p: CmOptimizeProgress) => void,
   signal?: AbortSignal,
+  session?: RunSession,
 ): Promise<CmOptimizeResult> {
   throwIfAborted(signal);
   const workers = await getSimWorkerPool(() => {
@@ -284,7 +286,8 @@ export async function runCmTeamOptimizer(
       const parts = await runPoolQueue(workers, Array.from({ length: count }, (_, index) =>
         async (worker: WorkerHandle) => {
           const optsJson = JSON.stringify({ ...opts, pairShard: [index, count] });
-          const raw = await worker.call("cm_screen_candidates", { ...shared, optsJson });
+          const raw = await runBatch(session, `screen-${count}-${index}`, () =>
+            worker.call("cm_screen_candidates", { ...shared, optsJson }));
           return JSON.parse(raw) as CmScreenResult;
         }), signal);
       return mergeScreenResults(parts, opts.maxAces ?? 72);
@@ -335,12 +338,13 @@ export async function runCmTeamOptimizer(
               seeds: shard.seeds,
               seedBase: shard.seedBase,
             };
-            const raw = await worker.call("cm_eval_comp_batch", {
+            const key = `eval-${shard.seedBase}-${shard.seeds}-${fingerprint(compsJson)}`;
+            const raw = await runBatch(session, key, () => worker.call("cm_eval_comp_batch", {
               veteransJson,
               compsJson,
               presetJson,
               optsJson: JSON.stringify(shardOpts),
-            });
+            }));
             doneTasks++;
             if (activeRoundProgress) {
               const approxUnits = Math.round((doneTasks / totalTasks) * activeRoundProgress.totalUnits);
@@ -391,5 +395,6 @@ export async function runCmTeamOptimizer(
     },
     signal,
     workers.length,
+    session,
   );
 }

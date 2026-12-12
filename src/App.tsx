@@ -1,3 +1,4 @@
+import { clearRunHistories, forgetRun, rosterFingerprint } from "./lib/optimizerSession";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloudAccountBar, DEFAULT_CLOUD_API_ORIGIN } from "./components/CloudAccountBar";
 import { CmView } from "./components/CmView";
@@ -37,6 +38,14 @@ function initialTabFromUrl(): AppTab {
 export default function App() {
   const initialUrlParams = useMemo(() => parseAppUrlParams(window.location.search), []);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTabFromUrl);
+  const [visited, setVisited] = useState(() => new Set([activeTab]));
+  function switchTab(tab: AppTab) {
+    setVisited(prev => new Set(prev).add(tab));
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
+  }
   const [veterans, setVeterans] = useState<Veteran[] | null>(null);
   const [ttConfig, setTtConfig] = useState<TtUiConfig>(() =>
     parseInitialTtParams(window.location.search),
@@ -173,6 +182,8 @@ export default function App() {
     [veterans, filter],
   );
 
+  const rosterKey = useMemo(() => veterans ? rosterFingerprint(veterans) : "", [veterans]);
+
   if (!ready) {
     return <p className={styles.boot}>{syncUrl ? "Loading synced roster…" : "Loading saved roster…"}</p>;
   }
@@ -221,7 +232,7 @@ export default function App() {
               role="tab"
               aria-selected={activeTab === "legacy"}
               className={`${styles.navTab} ${activeTab === "legacy" ? styles.navTabOn : ""}`}
-              onClick={() => setActiveTab("legacy")}
+              onClick={() => switchTab("legacy")}
             >
               Legacy Search
             </button>
@@ -230,7 +241,7 @@ export default function App() {
               role="tab"
               aria-selected={activeTab === "tt"}
               className={`${styles.navTab} ${activeTab === "tt" ? styles.navTabOn : ""}`}
-              onClick={() => setActiveTab("tt")}
+              onClick={() => switchTab("tt")}
             >
               Team Trials
             </button>
@@ -239,7 +250,7 @@ export default function App() {
               role="tab"
               aria-selected={activeTab === "cm"}
               className={`${styles.navTab} ${activeTab === "cm" ? styles.navTabOn : ""}`}
-              onClick={() => setActiveTab("cm")}
+              onClick={() => switchTab("cm")}
             >
               Champions Meeting
             </button>
@@ -259,20 +270,28 @@ export default function App() {
           ) : null}
         </div>
       </header>
-      {activeTab === "tt" ? (
-        <TeamTrialsView
-          veterans={veterans}
-          config={ttConfig}
-          onConfigChange={setTtConfig}
-        />
-      ) : activeTab === "cm" ? (
-        <CmView
-          veterans={veterans}
-          apiOrigin={
-            syncUrl ? (() => { try { return new URL(syncUrl).origin; } catch { return DEFAULT_CLOUD_API_ORIGIN; } })() : DEFAULT_CLOUD_API_ORIGIN
-          }
-        />
-      ) : (
+      {visited.has("tt") && (
+        <div hidden={activeTab !== "tt"} key={`tt-${rosterKey}`}>
+          <TeamTrialsView
+            rosterKey={rosterKey}
+            veterans={veterans}
+            config={ttConfig}
+            onConfigChange={setTtConfig}
+          />
+        </div>
+      )}
+      {visited.has("cm") && (
+        <div hidden={activeTab !== "cm"} key={`cm-${rosterKey}`}>
+          <CmView
+            rosterKey={rosterKey}
+            veterans={veterans}
+            apiOrigin={
+              syncUrl ? (() => { try { return new URL(syncUrl).origin; } catch { return DEFAULT_CLOUD_API_ORIGIN; } })() : DEFAULT_CLOUD_API_ORIGIN
+            }
+          />
+        </div>
+      )}
+      {activeTab === "legacy" && (
         <>
           {menuOpen ? (
             <FilterPanel
@@ -281,6 +300,9 @@ export default function App() {
               uqlDiagnostic={evaluation?.uqlDiagnostic ?? null}
               onChange={setFilter}
               onClearRoster={() => {
+                clearRunHistories();
+                forgetRun("tt");
+                forgetRun("cm");
                 setVeterans(null);
                 setFilter(emptyFilter());
                 setSyncUrl(null);

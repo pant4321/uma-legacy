@@ -1,3 +1,4 @@
+import { fingerprint, runBatch, type RunSession } from "./optimizerSession";
 import { optimizerBudget } from "./optimizerBudget";
 import {
   getSimWorkerPool,
@@ -171,11 +172,12 @@ export async function runWasmOptimizeTeam(
     excludeVeteranIds?: number[];
   },
   onProgress?: (p: SimProgress) => void,
+  session?: RunSession,
 ): Promise<TeamSimResponse> {
   const workers = await getSimWorkerPool(() =>
     onProgress?.({ stage: 'loading', label: 'Loading race data (~3.8 MB, first run only)…', pct: 5 }),
   );
-  const initial = optimizerBudget(workers.length);
+  const initial = session?.remember("initial", optimizerBudget(workers.length)) ?? optimizerBudget(workers.length);
   const fullReq = {
     mode: 'expected' as const,
     supportBonusPct: 0,
@@ -195,7 +197,9 @@ export async function runWasmOptimizeTeam(
   onProgress?.({ stage: 'round1', label: 'Round 1: Testing all eligible runners…', pct: 12 });
   const r1Plan = JSON.parse(await workers[0].call('plan_round1', { reqJson }));
   const augmented = augmentFallbackR1Jobs(fullReq, r1Plan.jobs);
-  const r1Jobs = augmented.jobs;
+  // The planner may enumerate hash maps in a different order after a reload.
+  const r1Jobs = augmented.jobs.sort((a, b) =>
+    a.veteranId - b.veteranId || a.style - b.style || a.track.localeCompare(b.track));
 
   const started = performance.now();
   const r1Shards = shardJobs(r1Jobs, workers.length * 2);
@@ -208,14 +212,14 @@ export async function runWasmOptimizeTeam(
       while (r1Cursor < r1Shards.length) {
         const shard = r1Shards[r1Cursor++];
         const out = JSON.parse(
-          await w.call('sim_candidate_batch', {
+          await runBatch(session, `r1-${fingerprint(shard)}`, () => w.call('sim_candidate_batch', {
             veteransJson: vetsJson,
             jobsJson: JSON.stringify(shard),
             estUmaRating: r1Plan.estUmaRating,
             mood: fullReq.mood,
             seeds: initial.ttFirst,
             seedBase: 40000,
-          }),
+          })),
         );
         r1Scores.push(...out);
         r1Done += shard.length;
@@ -225,12 +229,15 @@ export async function runWasmOptimizeTeam(
     }),
   );
 
-  const budget = optimizerBudget(workers.length, {
+  const measured = optimizerBudget(workers.length, {
     races: r1Done * initial.ttFirst,
     elapsedMs: performance.now() - started,
   });
+  const budget = session?.remember("budget", measured) ?? measured;
   const secondSeeds = req.screenSeeds ?? budget.ttSecond;
 
+  // Stable order keeps tied candidates and downstream batches identical on resume.
+  r1Scores.sort((a, b) => a.veteranId - b.veteranId);
   // Stage 1C: Select top 6 per (track, style) + locks (+ bottleneck fallback candidates)
   const protectedKeys = [...(r1Plan.lockedKeys ?? []), ...augmented.fallbackJobs];
   const r2Jobs = JSON.parse(
@@ -251,14 +258,14 @@ export async function runWasmOptimizeTeam(
       while (r2Cursor < r2Shards.length) {
         const shard = r2Shards[r2Cursor++];
         const out = JSON.parse(
-          await w.call('sim_candidate_batch', {
+          await runBatch(session, `r2-${fingerprint(shard)}`, () => w.call('sim_candidate_batch', {
             veteransJson: vetsJson,
             jobsJson: JSON.stringify(shard),
             estUmaRating: r1Plan.estUmaRating,
             mood: fullReq.mood,
             seeds: secondSeeds,
             seedBase: 50000,
-          }),
+          })),
         );
         r2Scores.push(...out);
         r2Done += shard.length;
@@ -296,7 +303,8 @@ export async function runWasmOptimizeTeam(
         oppMargin: fullReq.oppMargin,
         mood: fullReq.mood,
       };
-      const res = JSON.parse(await w.call('verify_finalist', { reqJson: JSON.stringify(scoreReq) }));
+      const res = JSON.parse(await runBatch(session, `verify-${fingerprint(f.slots)}`, () =>
+        w.call('verify_finalist', { reqJson: JSON.stringify(scoreReq) })));
       verifiedCount++;
       onProgress?.({
         stage: 'verifying',

@@ -1,3 +1,4 @@
+import { fingerprint, forgetRun, readRun, ResultHistory, RunSession } from "../lib/optimizerSession";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseCustomOpponentJson, veteransToCustomOpponentTeam, type VeteranLike } from "../lib/cmOptimizer";
 import {
@@ -58,12 +59,27 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
+type CmSnapshot = {
+  cmId: number;
+  presetKey: string;
+  tier: CmTier;
+  lobbyFilter: CmLobbyFilter;
+  parfait: boolean;
+  locks: [LockDraft, LockDraft];
+  customOpponents: CmPresetTeam[];
+  useCustomOpponents: boolean;
+};
+
 type Props = {
+  rosterKey: string;
   veterans: Veteran[];
   apiOrigin: string;
 };
 
-export function CmView({ veterans, apiOrigin }: Props) {
+export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
+  const [saved] = useState(() => readRun<CmSnapshot, CmOptimizeResult>("cm", rosterKey));
+  const restored = useRef(false);
+  const [resuming, setResuming] = useState(false);
   const [presetIndex, setPresetIndex] = useState<CmPresetIndex | null>(null);
   const [selectedCmId, setSelectedCmId] = useState<number | "current">("current");
   const [preset, setPreset] = useState<CmPreset | null>(null);
@@ -120,7 +136,8 @@ export function CmView({ veterans, apiOrigin }: Props) {
       .then((idx) => {
         if (cancelled) return;
         setPresetIndex(idx);
-        const initialId = idx.currentCmId > 0 ? idx.currentCmId : "current";
+        const previous = idx.presets.find(p => p.cmId === saved?.config.cmId);
+        const initialId = previous?.cmId ?? (idx.currentCmId > 0 ? idx.currentCmId : "current");
         setSelectedCmId(initialId);
         const entry = idx.presets.find((p) => p.cmId === initialId) ?? idx.presets[0];
         return fetchCmPreset(initialId, apiOrigin, entry?.url);
@@ -168,7 +185,30 @@ export function CmView({ veterans, apiOrigin }: Props) {
         { enabled: false, vetId: next[1].vetId, style: 0 },
       ]);
     }
-  }, [veterans, courseGround, courseDist]);
+  }, [rosterKey, courseGround, courseDist]);
+
+  useEffect(() => {
+    if (!preset || !saved || restored.current) return;
+    restored.current = true;
+    const cfg = saved.config;
+    if (cfg.presetKey !== fingerprint(preset)) return;
+    setTier(cfg.tier);
+    setLobbyFilter(cfg.lobbyFilter);
+    setParfait(cfg.parfait);
+    setLocks(cfg.locks);
+    setLockOpen(cfg.locks.some(l => l.enabled));
+    setCustomOpponents(cfg.customOpponents);
+    setUseCustomOpponents(cfg.useCustomOpponents);
+    customSeqRef.current = Math.max(0, ...cfg.customOpponents.map(t => Number(t.id.split("_").pop()) || 0));
+    if (saved.result) setOptResult(saved.result);
+    else setResuming(true);
+  }, [preset, saved]);
+
+  useEffect(() => {
+    if (!resuming) return;
+    setResuming(false);
+    void handleRunOptimize(true);
+  }, [resuming]);
 
   const styleMix = useMemo(
     () => (preset ? computeStyleMix(preset, tier) : null),
@@ -178,7 +218,67 @@ export function CmView({ veterans, apiOrigin }: Props) {
   const activeCustomTeams = useCustomOpponents && customOpponents.length > 0 ? customOpponents : undefined;
   const activeLockCount = locks.filter((l) => l.enabled && l.vetId > 0).length;
 
+  const [optHistory] = useState(() => new ResultHistory<CmOptimizeResult>(12, "cm-opt"));
+  const [labHistory] = useState(() => new ResultHistory<CmCompEval>(40, "cm-lab"));
+  const presetKey = useMemo(() => fingerprint(preset), [preset]);
+  const config: CmSnapshot = {
+    cmId: preset?.meta.cmId ?? 0, presetKey, tier, lobbyFilter,
+    parfait, locks, customOpponents, useCustomOpponents,
+  };
+  const activeLocks: CmLockedSlot[] = locks
+    .filter((l) => l.enabled && l.vetId > 0)
+    .map((l) => ({
+      vetId: l.vetId,
+      ...(l.style !== 0 ? { style: l.style } : {}),
+    }));
+  const contextKey = useMemo(() => fingerprint({
+    rosterKey, presetKey, tier, lobbyFilter, parfait: tier === "finals" || parfait,
+    opponents: activeCustomTeams,
+  }), [rosterKey, presetKey, tier, lobbyFilter, parfait, activeCustomTeams]);
+  const optKey = JSON.stringify([contextKey, [...activeLocks].sort((a, b) => a.vetId - b.vetId)]);
+  const lookupOpt = useRef(false);
+
+  useEffect(() => {
+    if (!lookupOpt.current || !preset || presetLoading || running) return;
+    lookupOpt.current = false;
+    const hit = optHistory.get(optKey);
+    if (hit) {
+      setRunError(null);
+      setOptResult(hit);
+      new RunSession("cm", rosterKey, config).finish(hit);
+    }
+  });
+
+  const labComps = useMemo(() => {
+    if (!slots) return [];
+    const make = (id: string, team: SlotConfig[]): CmComp => ({
+      id,
+      vetIds: [team[0].vetId, team[1].vetId, team[2].vetId],
+      styles: [team[0].style, team[1].style, team[2].style],
+    });
+    const comps = [make("base", slots)];
+    if (swapEnabled && swapConfig) {
+      comps.push(make("swap", slots.map((s, i) => i === swapSlotIndex ? swapConfig : s)));
+    }
+    return comps;
+  }, [slots, swapEnabled, swapConfig, swapSlotIndex]);
+
+  // The base/swap label is presentation only. Preserve slot order for seeded races.
+  const labKeys = useMemo(() => labComps.map(c =>
+    JSON.stringify([contextKey, races, c.vetIds, c.styles])), [contextKey, races, labComps]);
+
+  useEffect(() => {
+    const hits = labKeys.map(key => labHistory.get(key));
+    if (hits.length && hits.every(Boolean)) {
+      setEvalResults(hits.map((hit, i) => ({ ...hit!, id: labComps[i].id })));
+      setRunError(null);
+    }
+  }, [labKeys, labComps, labHistory, subTab]);
+
   function clearResults() {
+    lookupOpt.current = true;
+    if (optProgress) handleCancelRun();
+    forgetRun("cm");
     setEvalResults(null);
     setOptResult(null);
   }
@@ -200,6 +300,7 @@ export function CmView({ veterans, apiOrigin }: Props) {
   }
 
   function handleCancelRun() {
+    if (optProgress) forgetRun("cm");
     abortRef.current?.abort();
     abortRef.current = null;
     runSeqRef.current++;
@@ -208,15 +309,8 @@ export function CmView({ veterans, apiOrigin }: Props) {
     setOptProgress(null);
   }
 
-  async function handleRunOptimize() {
+  async function handleRunOptimize(resume = false) {
     if (!preset) return;
-    const activeLocks: CmLockedSlot[] = locks
-      .filter((l) => l.enabled && l.vetId > 0)
-      .map((l) => ({
-        vetId: l.vetId,
-        ...(l.style !== 0 ? { style: l.style } : {}),
-      }));
-
     if (activeLocks.length === 2) {
       const c0 = vetById.get(activeLocks[0].vetId)?.charaId;
       const c1 = vetById.get(activeLocks[1].vetId)?.charaId;
@@ -231,6 +325,14 @@ export function CmView({ veterans, apiOrigin }: Props) {
     abortRef.current = ac;
     const seq = ++runSeqRef.current;
 
+    const session = new RunSession("cm", rosterKey, config, resume);
+    const prior = optHistory.get(optKey);
+    if (prior) {
+      setRunError(null);
+      setOptResult(prior);
+      session.finish(prior);
+      return;
+    }
     setRunning(true);
     setRunError(null);
     setOptResult(null);
@@ -257,13 +359,17 @@ export function CmView({ veterans, apiOrigin }: Props) {
           if (runSeqRef.current === seq) setOptProgress(p);
         },
         ac.signal,
+        session,
       );
       if (runSeqRef.current !== seq) return;
+      optHistory.set(optKey, out);
+      session.finish(out);
       setOptResult(out);
       setRunning(false);
       setOptProgress(null);
     } catch (err) {
       if (runSeqRef.current !== seq || isAbortError(err)) return;
+      session.cancel();
       setRunning(false);
       setOptProgress(null);
       setRunError(err instanceof Error ? err.message : "Failed to run CM Team Optimizer.");
@@ -341,26 +447,20 @@ export function CmView({ veterans, apiOrigin }: Props) {
       return;
     }
 
-    const baseComp: CmComp = {
-      id: "base",
-      vetIds: [slots[0].vetId, slots[1].vetId, slots[2].vetId],
-      styles: [slots[0].style, slots[1].style, slots[2].style],
-    };
-    const comps: CmComp[] = [baseComp];
-
-    if (swapEnabled && swapConfig) {
-      const swapSlots: [SlotConfig, SlotConfig, SlotConfig] = [{ ...slots[0] }, { ...slots[1] }, { ...slots[2] }];
-      swapSlots[swapSlotIndex] = { ...swapConfig };
-      const swapCharas = new Set(swapSlots.map((s) => vetById.get(s.vetId)?.charaId));
+    if (labComps[1]) {
+      const swapCharas = new Set(labComps[1].vetIds.map(id => vetById.get(id)?.charaId));
       if (swapCharas.size < 3 || swapCharas.has(undefined)) {
         setRunError("Swap candidate shares a character with another slot.");
         return;
       }
-      comps.push({
-        id: "swap",
-        vetIds: [swapSlots[0].vetId, swapSlots[1].vetId, swapSlots[2].vetId],
-        styles: [swapSlots[0].style, swapSlots[1].style, swapSlots[2].style],
-      });
+    }
+
+    const hits = labKeys.map(key => labHistory.get(key));
+    const comps = labComps.filter((_, i) => !hits[i] && labKeys.indexOf(labKeys[i]) === i);
+    if (!comps.length) {
+      setEvalResults(hits.map((hit, i) => ({ ...hit!, id: labComps[i].id })));
+      setRunError(null);
+      return;
     }
 
     abortRef.current?.abort();
@@ -390,7 +490,8 @@ export function CmView({ veterans, apiOrigin }: Props) {
         ac.signal,
       );
       if (runSeqRef.current !== seq) return;
-      setEvalResults(out);
+      comps.forEach((comp, i) => labHistory.set(labKeys[labComps.indexOf(comp)], out[i]));
+      setEvalResults(labComps.map((comp, i) => ({ ...labHistory.get(labKeys[i])!, id: comp.id })));
       setRunning(false);
       setLabProgress(null);
     } catch (err) {
@@ -677,7 +778,7 @@ export function CmView({ veterans, apiOrigin }: Props) {
         <CmOptimizerPanel
           lockOpen={lockOpen}
           locks={locks}
-          onChangeLocks={setLocks}
+          onChangeLocks={(next) => { setLocks(next); clearResults(); }}
           sortedVeterans={sortedVeterans}
           vetById={vetById}
           courseGround={courseGround}

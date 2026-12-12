@@ -1,3 +1,4 @@
+import { ResultHistory } from "./optimizerSession";
 import { TT_TRACKS, type TtLockSpec } from "./teamTrials";
 import type { TeamSimResponse } from "./ttSim";
 
@@ -64,39 +65,4 @@ export function buildTtSlotsKey(
   return `${rosterKey}|sb=${cfg.supportBonusPct}|om=${cfg.oppMargin}|m=${cfg.mood}|${trackParts.join(";")}`;
 }
 
-/** Bounded LRU-style cache for Team Trials simulation results across swaps and reruns. */
-export class TeamResultCache {
-  private entries = new Map<string, TeamSimResponse>();
-  private readonly maxEntries: number;
-
-  constructor(maxEntries = 60) {
-    this.maxEntries = maxEntries;
-  }
-
-  get(key: string): TeamSimResponse | undefined {
-    const hit = this.entries.get(key);
-    if (!hit) return undefined;
-    // Refresh recency
-    this.entries.delete(key);
-    this.entries.set(key, hit);
-    return hit;
-  }
-
-  set(key: string, value: TeamSimResponse): void {
-    if (this.entries.has(key)) {
-      this.entries.delete(key);
-    } else if (this.entries.size >= this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
-    }
-    this.entries.set(key, value);
-  }
-
-  clear(): void {
-    this.entries.clear();
-  }
-
-  get size(): number {
-    return this.entries.size;
-  }
-}
+export class TeamResultCache extends ResultHistory<TeamSimResponse> {}

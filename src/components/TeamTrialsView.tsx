@@ -1,3 +1,4 @@
+import { readRun, RunSession } from "../lib/optimizerSession";
 import { useEffect, useMemo, useRef, useState } from "react";
 import bundledSkillsRaw from "../data/skills.json";
 import {
@@ -135,6 +136,7 @@ type CandidateOption = {
 };
 
 type Props = {
+  rosterKey: string;
   veterans: Veteran[];
   config: TtUiConfig;
   onConfigChange: (next: TtUiConfig | ((prev: TtUiConfig) => TtUiConfig)) => void;
@@ -148,8 +150,12 @@ type SimRunState = {
   error: string | null;
 };
 
-export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
+export function TeamTrialsView({ veterans, rosterKey, config, onConfigChange }: Props) {
   const { mode, supportBonusPct, oppMargin, allowDupStyle, mood, locks } = config;
+  const query = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return JSON.stringify(["mode", "supportBonus", "oppMargin", "allowDupStyle", "mood", "lock"].map(k => params.get(k)));
+  }, []);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [simState, setSimState] = useState<SimRunState>({
     loading: false,
@@ -160,17 +166,10 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   });
 
   const runSeqRef = useRef(0);
-  const optCacheRef = useRef(new TeamResultCache());
-  const scoreCacheRef = useRef(new TeamResultCache());
+  const [optCache] = useState(() => new TeamResultCache(16, "tt-opt"));
+  const [scoreCache] = useState(() => new TeamResultCache(24, "tt-score"));
 
   const vetById = useMemo(() => new Map(veterans.map((v) => [v.id, v])), [veterans]);
-
-  const rosterKey = useMemo(
-    () => `${veterans.length}:${veterans[0]?.id ?? 0}:${veterans[veterans.length - 1]?.id ?? 0}`,
-    [veterans],
-  );
-
-  const prevRosterKeyRef = useRef(rosterKey);
 
   const currentConfigKey = useMemo(
     () =>
@@ -227,12 +226,14 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
   const simResult = simState.result;
   const simIsStale = Boolean(simResult && simState.requestKey !== currentConfigKey);
 
-  async function executeOptimize(overrideConfig?: TtUiConfig) {
+  async function executeOptimize(overrideConfig?: TtUiConfig, resume = false) {
     const cfg = overrideConfig ?? config;
     const seq = ++runSeqRef.current;
     const reqKey = buildTtConfigKey(rosterKey, cfg);
-    const cached = optCacheRef.current.get(reqKey);
+    const session = new RunSession("tt", rosterKey, { cfg, query }, resume);
+    const cached = optCache.get(reqKey);
     if (cached) {
+      session.finish(cached);
       setSimState({
         loading: false,
         progress: null,
@@ -266,10 +267,12 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
             setSimState((prev) => ({ ...prev, progress }));
           }
         },
+        session,
       );
       if (runSeqRef.current !== seq) return;
-      optCacheRef.current.set(reqKey, res);
-      scoreCacheRef.current.set(
+      session.finish(res);
+      optCache.set(reqKey, res);
+      scoreCache.set(
         buildTtSlotsKey(rosterKey, cfg, slotsFromSimResponse(res)),
         res,
       );
@@ -281,6 +284,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         error: null,
       });
     } catch (err) {
+      session.cancel();
       if (runSeqRef.current !== seq) return;
       setSimState((prev) => ({
         ...prev,
@@ -298,8 +302,10 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     const seq = ++runSeqRef.current;
     const reqKey = buildTtConfigKey(rosterKey, nextConfig);
     const scoreKey = buildTtSlotsKey(rosterKey, nextConfig, slots);
-    const cached = scoreCacheRef.current.get(scoreKey);
+    const session = new RunSession("tt", rosterKey, { cfg: nextConfig, query, slots });
+    const cached = scoreCache.get(scoreKey);
     if (cached) {
+      session.finish(cached);
       setSimState({
         loading: false,
         progress: null,
@@ -327,8 +333,9 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         mood: nextConfig.mood,
       });
       if (runSeqRef.current !== seq) return;
-      scoreCacheRef.current.set(scoreKey, res);
-      scoreCacheRef.current.set(
+      session.finish(res);
+      scoreCache.set(scoreKey, res);
+      scoreCache.set(
         buildTtSlotsKey(rosterKey, nextConfig, slotsFromSimResponse(res)),
         res,
       );
@@ -340,6 +347,7 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
         error: null,
       });
     } catch (err) {
+      session.cancel();
       if (runSeqRef.current !== seq) return;
       setSimState((prev) => ({
         ...prev,
@@ -350,21 +358,30 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     }
   }
 
-  // Clear prior simulated lineup and caches if the underlying roster dump changes
+  // App keys this view by the roster fingerprint. Defer until StrictMode's
+  // mount/cleanup cycle finishes so only one resume dispatches worker jobs.
   useEffect(() => {
-    if (prevRosterKeyRef.current !== rosterKey) {
-      prevRosterKeyRef.current = rosterKey;
-      runSeqRef.current += 1;
-      optCacheRef.current.clear();
-      scoreCacheRef.current.clear();
-      setSimState({
-        loading: false,
-        progress: null,
-        result: null,
-        requestKey: null,
-        error: null,
-      });
-    }
+    const seq = ++runSeqRef.current;
+    queueMicrotask(() => {
+      if (runSeqRef.current !== seq) return;
+      type Snapshot = { cfg: TtUiConfig; query: string; slots?: Parameters<typeof executeScoreSlots>[0] };
+      const saved = readRun<Snapshot, TeamSimResponse>("tt", rosterKey);
+      if (!saved?.config.cfg) return;
+      const { cfg, slots } = saved.config;
+      const requestKey = buildTtConfigKey(rosterKey, cfg);
+      if (saved.config.query !== query && currentConfigKey !== requestKey) return;
+      onConfigChange(cfg);
+      if (saved.result) {
+        if (!slots) optCache.set(requestKey, saved.result);
+        scoreCache.set(buildTtSlotsKey(rosterKey, cfg, slotsFromSimResponse(saved.result)), saved.result);
+        setSimState({ loading: false, progress: null, error: null, result: saved.result, requestKey });
+      } else if (slots) {
+        void executeScoreSlots(slots, cfg);
+      } else {
+        void executeOptimize(cfg, true);
+      }
+    });
+    return () => { runSeqRef.current++; };
   }, [rosterKey]);
 
   function toggleExpand(key: string) {
@@ -379,8 +396,9 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
     const nextConfig: TtUiConfig = { ...config, locks: [] };
     onConfigChange(nextConfig);
     const baseKey = buildTtConfigKey(rosterKey, nextConfig);
-    const cachedBase = optCacheRef.current.get(baseKey);
+    const cachedBase = optCache.get(baseKey);
     if (cachedBase) {
+      new RunSession("tt", rosterKey, { cfg: nextConfig, query }).finish(cachedBase);
       runSeqRef.current += 1;
       setSimState({
         loading: false,
@@ -399,8 +417,9 @@ export function TeamTrialsView({ veterans, config, onConfigChange }: Props) {
       onConfigChange(nextConfig);
 
       const baseKey = buildTtConfigKey(rosterKey, { ...nextConfig, locks: [] });
-      const cachedBase = optCacheRef.current.get(baseKey);
+      const cachedBase = optCache.get(baseKey);
       if (nextLocks.length === 0 && cachedBase) {
+        new RunSession("tt", rosterKey, { cfg: nextConfig, query }).finish(cachedBase);
         runSeqRef.current += 1;
         setSimState({
           loading: false,
