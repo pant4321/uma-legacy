@@ -230,3 +230,11 @@ export function computeStyleMix(preset: CmPreset, tier: CmTier) {
   }
   return counts;
 }
+
+// Shared seeds give paired win differences in [-1, 1]. Hoeffding's bound
+// needs no independence between teams. Cover every pair before choosing #1.
+export function cmGapMargin95(races: number, finalists: number): number {
+  const pairs = finalists * (finalists - 1) / 2;
+  if (races <= 0 || pairs < 1) return 2;
+  return Math.sqrt(2 * Math.log(2 * pairs / 0.05) / races);
+}

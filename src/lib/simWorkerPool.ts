@@ -62,6 +62,13 @@ export type WorkerEnvInfo = {
   deviceMemory?: number;
 };
 
+export function mobileDevice(env: WorkerEnvInfo = typeof navigator === "undefined" ? {} : navigator) {
+  const ua = env.userAgent ?? "";
+  if (/iPad|Tablet/i.test(ua) || (/Macintosh/i.test(ua) && (env.maxTouchPoints ?? 0) > 1)
+      || (/Android/i.test(ua) && !/Mobi/i.test(ua))) return "tablet";
+  return /Mobi|iPhone|iPod/i.test(ua) ? "phone" : undefined;
+}
+
 export function computeWorkerCount(env?: WorkerEnvInfo): number {
   const nav =
     typeof navigator !== "undefined"
@@ -72,26 +79,24 @@ export function computeWorkerCount(env?: WorkerEnvInfo): number {
   const maxTouchPoints = env?.maxTouchPoints ?? nav?.maxTouchPoints ?? 0;
   const deviceMemory = env?.deviceMemory ?? nav?.deviceMemory;
 
-  const isMobileUa =
-    /Mobi|Android|iPhone|iPod|iPad/i.test(ua) ||
-    (/Macintosh/i.test(ua) && maxTouchPoints > 1);
-  if (isMobileUa) {
-    return Math.max(2, Math.min(hw, 2));
+  const mobile = mobileDevice({ userAgent: ua, maxTouchPoints });
+  const memory = deviceMemory ?? Infinity;
+  if (hw <= 1 || memory <= 2) return 1;
+  if (mobile) {
+    // Leave CPU headroom for the UI. Each worker owns a separate WASM heap.
+    const limit = mobile === "tablet" ? 6 : 4;
+    return Math.min(limit, memory <= 4 ? 3 : limit, Math.max(2, Math.floor(hw * 0.75)));
   }
-  if (typeof deviceMemory === "number" && deviceMemory <= 2) {
-    return Math.max(2, Math.min(hw, 2));
-  }
-  if (maxTouchPoints > 0 || (typeof deviceMemory === "number" && deviceMemory <= 4)) {
-    return Math.max(2, Math.min(hw, 4));
-  }
-  return Math.max(2, Math.min(hw, 8));
+  return Math.min(hw, maxTouchPoints > 0 || memory <= 4 ? 4 : 8);
 }
 
 let poolPromise: Promise<WorkerHandle[]> | null = null;
 let poolGeneration = 0;
+let crashLimit = Infinity;
 
 export function resetWasmWorkerPool(reason = "Worker pool reset"): void {
   poolGeneration++;
+  crashLimit = Infinity;
   const prev = poolPromise;
   poolPromise = null;
   if (prev) {
@@ -130,6 +135,7 @@ export async function getSimWorkerPool(onLoading?: () => void): Promise<WorkerHa
     let createdWorkers: WorkerHandle[] = [];
     const resetThisPool = () => {
       if (poolGeneration === generation) {
+        crashLimit = Math.max(1, Math.floor(createdWorkers.length / 2));
         poolPromise = null;
       }
       for (const w of createdWorkers) w.terminate("Worker crashed");
@@ -137,14 +143,14 @@ export async function getSimWorkerPool(onLoading?: () => void): Promise<WorkerHa
     poolPromise = (async () => {
       onLoading?.();
       const wasmJsUrl = assetUrl("wasm/uma_tt_sim_wasm.js");
-      const wasmBgUrl = assetUrl("wasm/uma_tt_sim_wasm_bg.wasm");
+      const wasmBgUrl = assetUrl("wasm/uma_tt_sim_wasm_bg.wasm?v=pair-shard-1");
       const dataUrl = assetUrl("wasm/tt_sim_data.bin.gz");
 
       const resp = await fetch(dataUrl);
       if (!resp.ok) throw new Error(`Failed to fetch race data (${resp.status})`);
       const dataBytes = await ensureGzipBytes(new Uint8Array(await resp.arrayBuffer()));
 
-      const count = computeWorkerCount();
+      const count = Math.min(computeWorkerCount(), crashLimit);
       createdWorkers = Array.from({ length: count }, () => new WorkerHandle(resetThisPool));
 
       // Stagger worker initialization in pairs to avoid a cold-start WASM memory/CPU spike

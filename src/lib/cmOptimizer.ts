@@ -1,3 +1,4 @@
+import { optimizerBudget } from "./optimizerBudget";
 import type {
   CmComp,
   CmCompEval,
@@ -56,35 +57,32 @@ export function generateCmCandidateComps(
     if (!byVet.has(c.vetId)) byVet.set(c.vetId, c);
   }
 
-  const lockedCands: ScreenedCandidate[] = [];
-  for (const l of locked) {
+  const lockedCands = locked.map(l => {
     const found = byVet.get(l.vetId);
-    if (found) {
-      lockedCands.push({
-        ...found,
-        style: l.style ?? found.style,
-        locked: true,
-      });
-    }
+    if (!found) throw new Error(`Locked veteran ${l.vetId} was missing from screening. Check the roster or select a style.`);
+    return { ...found, style: l.style ?? found.style, locked: true };
+  });
+  const lockedChars = new Set(lockedCands.map(c => c.charaId));
+  if (locked.length > 3 || lockedChars.size !== locked.length) {
+    throw new Error("CM locks must use distinct characters and fit in three slots.");
   }
 
-  const aces = screen.aces.filter((c) => !lockedIds.has(c.vetId)).slice(0, 10);
-  const unlockedSupports = screen.supports.filter((c) => !lockedIds.has(c.vetId));
-  // Ensure front_helper / runaway roles aren't crowded out when a roster has 6+ debuffers.
-  const frontOrRunaway = unlockedSupports.filter(
-    (c) => c.role === 'front_helper' || c.role === 'runaway',
-  );
-  const pickedSupportIds = new Set<number>();
-  const supports: ScreenedCandidate[] = [];
-  for (const c of [...unlockedSupports.slice(0, 4), ...frontOrRunaway.slice(0, 2), ...unlockedSupports]) {
-    if (pickedSupportIds.has(c.vetId)) continue;
-    pickedSupportIds.add(c.vetId);
-    supports.push(c);
-    if (supports.length >= 6) break;
+  // Keep the highest-ranked build of each available character before alternatives.
+  function shortlist(pool: ScreenedCandidate[], limit: number) {
+    const chars = new Set<number>();
+    const first: ScreenedCandidate[] = [], rest: ScreenedCandidate[] = [];
+    for (const c of pool) {
+      if (lockedIds.has(c.vetId) || lockedChars.has(c.charaId)) continue;
+      (chars.has(c.charaId) ? rest : first).push(c);
+      chars.add(c.charaId);
+    }
+    return [...first, ...rest].slice(0, limit);
   }
+  const aces = shortlist(screen.aces, 10);
+  const supports = shortlist(screen.supports, screen.supports.length);
 
   const seen = new Set<string>();
-  const scored: Array<{ comp: CmComp; prior: number }> = [];
+  const scored: Array<{ comp: CmComp; prior: number; strategy: string }> = [];
 
   const tryAdd = (trio: ScreenedCandidate[], bonus = 0) => {
     if (trio.length !== 3) return;
@@ -110,6 +108,7 @@ export function generateCmCandidateComps(
         styles: [sorted[0].style, sorted[1].style, sorted[2].style],
       },
       prior,
+      strategy: sorted.map(c => c.role).sort().join("|"),
     });
   };
 
@@ -140,39 +139,31 @@ export function generateCmCandidateComps(
       }
     }
   } else {
-    // 3-Ace (top 8 aces -> up to 56)
-    const topAces = aces.slice(0, 8);
-    for (let i = 0; i < topAces.length; i++) {
-      for (let j = i + 1; j < topAces.length; j++) {
-        for (let k = j + 1; k < topAces.length; k++) {
-          tryAdd([topAces[i], topAces[j], topAces[k]], 0.25);
-        }
+    for (let i = 0; i < aces.length; i++) {
+      for (let j = i + 1; j < aces.length; j++) {
+        for (const third of aces.slice(j + 1)) tryAdd([aces[i], aces[j], third], 0.25);
+        for (const support of supports) tryAdd([aces[i], aces[j], support], 0.2);
       }
-    }
-    // 2-Ace + 1-Support (top 6 aces x top 5 supports)
-    const pairAces = aces.slice(0, 6);
-    const topSups = supports.slice(0, 5);
-    for (let i = 0; i < pairAces.length; i++) {
-      for (let j = i + 1; j < pairAces.length; j++) {
-        for (const s of topSups) {
-          tryAdd([pairAces[i], pairAces[j], s], 0.2);
-        }
-      }
-    }
-    // 1-Ace + 2-Supports (top 4 aces x pairs of top 4 supports)
-    const soloAces = aces.slice(0, 4);
-    const pairSups = supports.slice(0, 4);
-    for (const a of soloAces) {
-      for (let i = 0; i < pairSups.length; i++) {
-        for (let j = i + 1; j < pairSups.length; j++) {
-          tryAdd([a, pairSups[i], pairSups[j]], 0.15);
-        }
+      for (let j = 0; j < supports.length; j++) {
+        for (const second of supports.slice(j + 1)) tryAdd([aces[i], supports[j], second], 0.15);
       }
     }
   }
 
   scored.sort((a, b) => b.prior - a.prior);
-  return scored.slice(0, maxComps).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
+  if (!scored.length && locked.length) throw new Error("No valid CM trio fits the locked slots.");
+  // Reserve up to three entries per role mix, then fill by score.
+  const selected = new Set<typeof scored[number]>();
+  for (let pass = 0; pass < 3; pass++) {
+    const strategies = new Set<string>();
+    for (const entry of scored) {
+      if (selected.has(entry) || strategies.has(entry.strategy)) continue;
+      strategies.add(entry.strategy);
+      selected.add(entry);
+    }
+  }
+  for (const entry of scored) selected.add(entry);
+  return [...selected].slice(0, maxComps).sort((a, b) => b.prior - a.prior).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
 }
 
 export interface CmRunnerBackend {
@@ -190,13 +181,7 @@ export interface CmRunnerBackend {
   ) => Promise<CmCompEval[]>;
 }
 
-/**
- * 3-Round Successive Halving CM Team Optimizer using Common Random Numbers:
- *   - Stage 1: cm_screen_candidates (Pareto + Ace/Support split)
- *   - Round 1: 60 races/comp -> keep top 20
- *   - Round 2: 240 races/comp -> keep top 5
- *   - Round 3: 1000 races/comp -> final ranked Top 5 comps
- */
+// Successive halving with common random numbers and equal samples within each round.
 export async function runCmOptimize(
   backend: CmRunnerBackend,
   veterans: VeteranLike[],
@@ -205,15 +190,17 @@ export async function runCmOptimize(
   locked: CmLockedSlot[] = [],
   onProgress?: (p: CmOptimizeProgress) => void,
   signal?: AbortSignal,
+  workers = 8,
 ): Promise<CmOptimizeResult> {
   const t0 = performance.now();
+  const { cmScreen } = optimizerBudget(workers);
   const checkAbort = () => {
     if (signal?.aborted) throw new DOMException('CM optimization cancelled', 'AbortError');
   };
 
   onProgress?.({
     stage: 'screening',
-    label: 'Screening Ace & Support candidates...',
+    label: `Screening candidates · ${cmScreen} races per build and style`,
     completedUnits: 0,
     totalUnits: 1,
     candidateCount: veterans.length,
@@ -226,9 +213,9 @@ export async function runCmOptimize(
       tier: baseOpts.tier,
       lobbyFilter: baseOpts.lobbyFilter,
       parfait: baseOpts.parfait,
-      screenSeeds: 36,
+      screenSeeds: cmScreen,
       seedBase: 500_000,
-      maxAces: 14,
+      maxAces: 72,
       maxSupports: 8,
       customOpponents: baseOpts.customOpponents,
     },
@@ -236,6 +223,10 @@ export async function runCmOptimize(
   );
   checkAbort();
 
+  const { cmRounds: [first, second, final] } = optimizerBudget(workers, {
+    races: screen.screenedPairs * cmScreen,
+    elapsedMs: performance.now() - t0,
+  });
   const allComps = generateCmCandidateComps(screen, locked, 80);
   if (allComps.length === 0) {
     return { screen, topComps: [], totalCompsTested: 0, elapsedMs: performance.now() - t0 };
@@ -251,10 +242,9 @@ export async function runCmOptimize(
       return t3b - t3a;
     });
 
-  // Round 1: 60 races/comp -> top 20
   onProgress?.({
     stage: 'round1',
-    label: `Round 1: ${allComps.length} comps × 60 races`,
+    label: `Round 1: ${allComps.length} comps × ${first} races`,
     completedUnits: 0,
     totalUnits: allComps.length,
     candidateCount: allComps.length,
@@ -262,13 +252,12 @@ export async function runCmOptimize(
   const r1 = rankEvals(
     await backend.evalComps(veterans, allComps, preset, {
       ...baseOpts,
-      seeds: 60,
+      seeds: first,
       seedBase: 610_000,
     }),
   );
   checkAbort();
 
-  // Round 2: top 20 × 240 races -> top 5
   const r2Comps = r1.slice(0, 20).map((e) => ({
     id: e.id,
     vetIds: e.vetIds as [number, number, number],
@@ -276,7 +265,7 @@ export async function runCmOptimize(
   }));
   onProgress?.({
     stage: 'round2',
-    label: `Round 2: ${r2Comps.length} comps × 240 races`,
+    label: `Round 2: ${r2Comps.length} comps × ${second} races`,
     completedUnits: 0,
     totalUnits: r2Comps.length,
     candidateCount: r2Comps.length,
@@ -285,13 +274,12 @@ export async function runCmOptimize(
   const r2 = rankEvals(
     await backend.evalComps(veterans, r2Comps, preset, {
       ...baseOpts,
-      seeds: 240,
+      seeds: second,
       seedBase: 620_000,
     }),
   );
   checkAbort();
 
-  // Round 3: top 5 × 1,000 races -> final rankings
   const r3Comps = r2.slice(0, 5).map((e) => ({
     id: e.id,
     vetIds: e.vetIds as [number, number, number],
@@ -299,7 +287,7 @@ export async function runCmOptimize(
   }));
   onProgress?.({
     stage: 'round3',
-    label: `Round 3: Top ${r3Comps.length} comps × 1,000 races`,
+    label: `Round 3: Top ${r3Comps.length} comps × ${final} races`,
     completedUnits: 0,
     totalUnits: r3Comps.length,
     candidateCount: r3Comps.length,
@@ -308,11 +296,12 @@ export async function runCmOptimize(
   const r3 = rankEvals(
     await backend.evalComps(veterans, r3Comps, preset, {
       ...baseOpts,
-      seeds: 1000,
+      seeds: final,
       seedBase: 630_000,
     }),
   );
 
+  checkAbort();
   onProgress?.({
     stage: 'done',
     label: 'Optimization complete',

@@ -111,7 +111,7 @@ mod wasm_api {
         serde_json::to_string(&r2).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
-    /// Stage 1E: Combinatorial 15-Uma search returning top 3 finalist teams.
+    /// Stage 1E: Combinatorial 15-Uma search returning up to six diverse finalists.
     #[wasm_bindgen]
     pub fn pick_finalists(req_json: &str, r2_scores_json: &str) -> Result<String, JsValue> {
         let req: OptimizeRequest =

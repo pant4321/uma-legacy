@@ -654,6 +654,9 @@ pub fn run_score_team(
         resolved.insert(track, list);
     }
 
+    if runner_count < 15 {
+        warnings.push(format!("Partial lineup ({runner_count}/15). Check available runners, locks and style restrictions."));
+    }
     let target_opp_uma = if runner_count > 0 {
         (total_rating as f64 + req.opp_margin) / runner_count as f64
     } else {
@@ -811,7 +814,7 @@ pub fn run_score_team(
 
 /// 2-Stage Frame-Exact Team Trials Optimizer:
 /// Stage 1: Simulate top eligible (veteran, track, style) candidates in parallel to get real simulated indiv_pts.
-/// Stage 2: Solve for top 3 disjoint 15-Uma teams, then run full 15-Uma verification matches on those finalists.
+/// Stage 2: Select up to six diverse teams, then run full 15-Uma verification matches on those finalists.
 pub fn run_optimize_team(
     req: &OptimizeRequest,
     data: &GameData,
@@ -1210,7 +1213,8 @@ pub fn pick_finalists(
     let mut cands_by_track: HashMap<Track, Vec<Cand<'_>>> = HashMap::new();
     for &track in &ALL_TRACKS {
         let mut raw = by_track.remove(&track).unwrap_or_default();
-        raw.sort_by(|a, b| b.2.total_cmp(&a.2));
+        raw.sort_by(|a, b| b.2.total_cmp(&a.2)
+            .then_with(|| a.0.id.cmp(&b.0.id)).then_with(|| a.1.cmp(&b.1)));
         let locks = locks_by_track.get(&track).map(|v| v.as_slice()).unwrap_or(&[]);
         let is_locked = |c: &Cand<'_>| -> bool {
             locks.iter().any(|lk| {
@@ -1228,17 +1232,22 @@ pub fn pick_finalists(
                 filtered.push(*c);
             }
         }
-        let mut non_locked = 0usize;
+        // Reserve room for distinct characters before extra styles of the same build.
+        let mut chars: HashSet<_> = filtered.iter().map(|c| c.0.chara_id).collect();
+        let mut primary = Vec::new();
+        let mut alternatives = Vec::new();
         for c in raw {
-            if is_locked(&c) {
-                continue;
-            }
-            if best_cs.insert((c.0.chara_id, c.1)) {
+            if is_locked(&c) || !best_cs.insert((c.0.chara_id, c.1)) { continue; }
+            if chars.insert(c.0.chara_id) { primary.push(c); }
+            else { alternatives.push(c); }
+        }
+        // Preserve rare styles even when the top 24 all prefer the same style.
+        let mut style_counts = [0; 5];
+        for (i, c) in primary.into_iter().chain(alternatives).enumerate() {
+            let count = &mut style_counts[c.1 as usize];
+            if i < 24 || *count < 3 {
                 filtered.push(c);
-                non_locked += 1;
-                if non_locked >= 24 {
-                    break;
-                }
+                *count += 1;
             }
         }
         cands_by_track.insert(track, filtered);
@@ -1250,12 +1259,6 @@ pub fn pick_finalists(
         locks: &[&LockInput],
         enforce_dup: bool,
     ) {
-        if enforce_dup
-            && items.len() == 3
-            && (items[0].1 == items[1].1 || items[0].1 == items[2].1 || items[1].1 == items[2].1)
-        {
-            return;
-        }
         for lk in locks {
             let req_st = lk.style.as_deref().and_then(style_from_str);
             if !items.iter().any(|x| x.0.id == lk.veteran_id && req_st.map_or(true, |s| s == x.1)) {
@@ -1267,6 +1270,7 @@ pub fn pick_finalists(
             styles_set[x.1 as usize] = true;
         }
         let n_st = styles_set.iter().filter(|&&b| b).count();
+        if enforce_dup && n_st != items.len() { return; }
         let style_bonus = match n_st {
             3 => 3000.0,
             2 => 1000.0,
@@ -1322,19 +1326,17 @@ pub fn pick_finalists(
 
         raw_squads.sort_by(|a, b| b.score.total_cmp(&a.score));
         let mut seen_charas: HashSet<Vec<i32>> = HashSet::new();
-        let mut deduped = Vec::with_capacity(36);
+        let mut deduped = Vec::new();
         for sq in raw_squads {
             if seen_charas.insert(sq.chara_key.clone()) {
                 deduped.push(sq);
-                if deduped.len() >= 36 {
-                    break;
-                }
             }
         }
         deduped
     };
 
-    fn search_teams<'a>(squad_map: &HashMap<Track, Vec<Squad<'a>>>) -> Vec<FinalistTeam> {
+    fn search_teams<'a>(squad_map: &HashMap<Track, Vec<Squad<'a>>>, limit: usize) -> Vec<FinalistTeam> {
+        const POOL: usize = 24;
         let mut order = ALL_TRACKS;
         order.sort_by_key(|t| squad_map.get(t).map(|v| v.len()).unwrap_or(0));
         let mut max_rem = [0.0_f64; 6];
@@ -1358,23 +1360,29 @@ pub fn pick_finalists(
             cur_score: f64,
             best_teams: &mut Vec<(f64, Vec<(Track, Squad<'a>)>)>,
             nodes_visited: &mut usize,
+            limit: usize,
         ) {
             if *nodes_visited >= 2_000_000 {
                 return;
             }
             *nodes_visited += 1;
-            if best_teams.len() >= 3 && cur_score + max_rem[idx] <= best_teams.last().unwrap().0 {
+            if best_teams.len() >= POOL && cur_score + max_rem[idx] <= best_teams.last().unwrap().0 {
                 return;
             }
             if idx == 5 {
                 best_teams.push((cur_score, current.clone()));
                 best_teams.sort_by(|a, b| b.0.total_cmp(&a.0));
-                best_teams.truncate(3);
+                best_teams.truncate(POOL);
                 return;
             }
             let t = order[idx];
             if let Some(list) = squad_map.get(&t) {
-                for sq in list {
+                for sq in list.iter().take(limit) {
+                    // Count rejected squads too, especially on heavily shared rosters.
+                    if *nodes_visited >= 2_000_000 { break; }
+                    *nodes_visited += 1;
+                    if best_teams.len() >= POOL &&
+                        cur_score + sq.score + max_rem[idx + 1] <= best_teams.last().unwrap().0 { break; }
                     if sq.items.iter().any(|c| used_charas.contains(&c.0.chara_id)) {
                         continue;
                     }
@@ -1382,7 +1390,7 @@ pub fn pick_finalists(
                         used_charas.insert(c.0.chara_id);
                     }
                     current.push((t, sq.clone()));
-                    dfs(idx + 1, order, squad_map, max_rem, used_charas, current, cur_score + sq.score, best_teams, nodes_visited);
+                    dfs(idx + 1, order, squad_map, max_rem, used_charas, current, cur_score + sq.score, best_teams, nodes_visited, limit);
                     current.pop();
                     for c in &sq.items {
                         used_charas.remove(&c.0.chara_id);
@@ -1391,10 +1399,26 @@ pub fn pick_finalists(
             }
         }
 
-        dfs(0, &order, squad_map, &max_rem, &mut used_charas, &mut current, 0.0, &mut best_teams, &mut nodes_visited);
+        dfs(0, &order, squad_map, &max_rem, &mut used_charas, &mut current, 0.0, &mut best_teams, &mut nodes_visited, limit);
 
+        // Keep the top three, then prefer lineups introducing unseen track squads.
+        let filled = |team: &Vec<(Track, Squad<'a>)>| team.iter().map(|(_, s)| s.items.len()).sum::<usize>();
+        let most = best_teams.iter().map(|(_, team)| filled(team)).max().unwrap_or(0);
+        if most == 0 { return Vec::new(); }
+        best_teams.retain(|(_, team)| filled(team) == most);
+        let mut seen = HashSet::new();
+        for i in 0..best_teams.len().min(6) {
+            if i >= 3 {
+                let novelty = |j: usize| best_teams[j].1.iter()
+                    .filter(|(t, s)| !seen.contains(&(*t, s.chara_key.clone()))).count();
+                let next = (i..best_teams.len()).rev().max_by_key(|&j| novelty(j)).unwrap();
+                if novelty(next) == 0 { best_teams.truncate(i); break; }
+                best_teams[i..=next].rotate_right(1);
+            }
+            for (t, s) in &best_teams[i].1 { seen.insert((*t, s.chara_key.clone())); }
+        }
         best_teams
-            .into_iter()
+            .into_iter().take(6)
             .map(|(_sc, team)| {
                 let mut total_rating = 0;
                 let mut slots_map = HashMap::new();
@@ -1420,38 +1444,25 @@ pub fn pick_finalists(
             .collect()
     }
 
-    // Pass 1: Ideal full-size squads per track
-    let mut strict_map: HashMap<Track, Vec<Squad<'_>>> = HashMap::new();
-    for &track in &ALL_TRACKS {
-        let uniq_chars: HashSet<i32> = cands_by_track
-            .get(&track)
-            .map(|v| v.iter().map(|c| c.0.chara_id).collect())
-            .unwrap_or_default();
-        let target_size = uniq_chars.len().min(3);
-        let mut sqs = if target_size > 0 {
-            build_track_squads(track, &[target_size], !req.allow_dup_style)
-        } else {
-            build_track_squads(track, &[0], false)
-        };
-        if sqs.is_empty() && !req.allow_dup_style && target_size > 0 {
-            sqs = build_track_squads(track, &[target_size], false);
-        }
-        if sqs.is_empty() {
-            sqs = build_track_squads(track, &[2, 1, 0], false);
-        }
-        strict_map.insert(track, sqs);
+    // Try the fast shortlist first. Widen before allowing any partial squads.
+    let mut full = HashMap::new();
+    for track in ALL_TRACKS {
+        full.insert(track, build_track_squads(track, &[3], !req.allow_dup_style));
     }
-    let full_teams = search_teams(&strict_map);
-    if !full_teams.is_empty() {
-        return full_teams;
+    if full.values().all(|s| !s.is_empty()) {
+        for limit in [36, usize::MAX] {
+            let teams = search_teams(&full, limit);
+            if !teams.is_empty() { return teams; }
+        }
     }
 
-    // Pass 2: Relaxed sizes for small rosters with cross-track bottlenecks
-    let mut relaxed_map: HashMap<Track, Vec<Squad<'_>>> = HashMap::new();
-    for &track in &ALL_TRACKS {
-        relaxed_map.insert(track, build_track_squads(track, &[3, 2, 1, 0], false));
+    // Keep smaller squads available even if hundreds of triples outrank them.
+    for track in ALL_TRACKS {
+        let squads = full.get_mut(&track).unwrap();
+        squads.extend(build_track_squads(track, &[2, 1, 0], !req.allow_dup_style));
+        squads.sort_by(|a, b| b.score.total_cmp(&a.score));
     }
-    search_teams(&relaxed_map)
+    search_teams(&full, usize::MAX)
 }
 
 pub fn verify_finalist_with_auto_ace(

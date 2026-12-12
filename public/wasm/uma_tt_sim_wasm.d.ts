@@ -22,7 +22,7 @@ export function init_sim_data(packed_gz: Uint8Array | number[]): string;
 export function optimize_team(req_json: string): string;
 
 /**
- * Stage 1E: Combinatorial 15-Uma search returning top 3 finalist teams.
+ * Stage 1E: Combinatorial 15-Uma search returning up to six diverse finalists.
  */
 export function pick_finalists(req_json: string, r2_scores_json: string): string;
 

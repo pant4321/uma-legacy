@@ -224,6 +224,21 @@ export async function runCmEvalLab(
   return merged;
 }
 
+// Each worker prunes the full roster identically, then evaluates disjoint
+// veteran/style pairs. A veteran's best style may be on any worker.
+export function mergeScreenResults(parts: CmScreenResult[], limit: number): CmScreenResult {
+  const ranked = parts.flatMap(p => p.aces).sort((a, b) =>
+    Number(b.locked) - Number(a.locked) || b.score - a.score ||
+    b.soloHpRate - a.soloHpRate || a.vetId - b.vetId || a.style - b.style);
+  const seen = new Set<number>();
+  const aces = ranked.filter(c => {
+    if (seen.has(c.vetId) || (!c.locked && seen.size >= limit)) return false;
+    seen.add(c.vetId);
+    return true;
+  });
+  return { ...parts[0], aces, screenedPairs: parts.reduce((n, p) => n + p.screenedPairs, 0) };
+}
+
 export async function runCmTeamOptimizer(
   req: {
     veterans: Veteran[];
@@ -260,13 +275,19 @@ export async function runCmTeamOptimizer(
       locked: CmLockedSlot[],
     ): Promise<CmScreenResult> {
       throwIfAborted(signal);
-      const raw = await workers[0].call("cm_screen_candidates", {
+      const shared = {
         veteransJson: JSON.stringify(veterans),
         presetJson: JSON.stringify(preset),
-        optsJson: JSON.stringify(opts),
         lockedJson: JSON.stringify(locked),
-      });
-      return JSON.parse(raw) as CmScreenResult;
+      };
+      const count = Math.min(workers.length, Math.max(1, veterans.length));
+      const parts = await runPoolQueue(workers, Array.from({ length: count }, (_, index) =>
+        async (worker: WorkerHandle) => {
+          const optsJson = JSON.stringify({ ...opts, pairShard: [index, count] });
+          const raw = await worker.call("cm_screen_candidates", { ...shared, optsJson });
+          return JSON.parse(raw) as CmScreenResult;
+        }), signal);
+      return mergeScreenResults(parts, opts.maxAces ?? 72);
     },
 
     async evalComps(
@@ -289,7 +310,7 @@ export async function runCmTeamOptimizer(
       // Shard across comps when there are plenty of candidates; split across races in finalists rounds.
       const raceShardCount =
         comps.length >= workers.length * 2
-          ? 1
+          ? (workers.length === 2 && opts.seeds >= 300 && comps.length % 2 ? 2 : 1)
           : Math.max(1, Math.min(opts.seeds, Math.ceil((workers.length * 2) / comps.length)));
       const compChunkSize =
         raceShardCount > 1
@@ -369,5 +390,6 @@ export async function runCmTeamOptimizer(
       onProgress?.(p);
     },
     signal,
+    workers.length,
   );
 }

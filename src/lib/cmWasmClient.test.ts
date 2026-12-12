@@ -294,7 +294,7 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
     expect(customTeam.members[1].isRunaway).toBe(false);
   });
 
-  it("runs multi-round Team Optimizer across worker pool", async () => {
+  it.each([[2, 300], [8, 1000]])("runs multi-round Team Optimizer with %i workers", async (cores, races) => {
     class OptFakeWorker {
       onmessage: ((ev: { data: unknown }) => void) | null = null;
       onerror: ((ev: unknown) => void) | null = null;
@@ -303,8 +303,10 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
           if (msg.type === "init") {
             this.onmessage?.({ data: { id: msg.id, ok: true, result: "ok" } });
           } else if (msg.type === "cm_screen_candidates") {
+            const { pairShard: [index, count] } = JSON.parse(msg.payload.optsJson);
+            const ids = [1, 2, 3, 4].filter((_, i) => i % count === index);
             const screenRes = {
-              aces: [1, 2, 3, 4].map((id) => ({
+              aces: ids.map((id) => ({
                 vetId: id,
                 charaId: 1000 + id,
                 style: 2,
@@ -319,7 +321,7 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
                 locked: false,
               })),
               supports: [],
-              screenedPairs: 4,
+              screenedPairs: ids.length,
               totalVeterans: 4,
               filteredPoolSize: 100,
               lowSampleWarning: false,
@@ -352,7 +354,7 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
 
     vi.stubGlobal("Worker", OptFakeWorker);
     vi.stubGlobal("window", { location: { href: "https://example.com/uma-legacy/" } });
-    vi.stubGlobal("navigator", { hardwareConcurrency: 2, userAgent: "Mozilla/5.0", maxTouchPoints: 0 });
+    vi.stubGlobal("navigator", { hardwareConcurrency: cores, userAgent: "Mozilla/5.0", maxTouchPoints: 0 });
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.endsWith("/cm/presets/index.json")) {
         return {
@@ -391,7 +393,9 @@ describe("cmOptimizer Phase 3 & 4 helpers", () => {
       parfait: true,
     });
     expect(result.topComps.length).toBeGreaterThan(0);
-    expect(result.topComps[0].races).toBe(1000);
+    expect(result.screen.screenedPairs).toBe(4);
+    expect(result.screen.aces.map(a => a.vetId)).toEqual([1, 2, 3, 4]);
+    expect(result.topComps[0].races).toBe(races);
     expect(result.topComps[0].vetIds).toContain(1);
   });
 });

@@ -141,7 +141,7 @@ export function optimize_team(req_json) {
 }
 
 /**
- * Stage 1E: Combinatorial 15-Uma search returning top 3 finalist teams.
+ * Stage 1E: Combinatorial 15-Uma search returning up to six diverse finalists.
  * @param {string} req_json
  * @param {string} r2_scores_json
  * @returns {string}

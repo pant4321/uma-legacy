@@ -194,6 +194,9 @@ pub struct CmLockedSlot {
 #[derive(Deserialize, Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CmScreenOptions {
+    /// Zero-based shard index and count, applied after global candidate pruning.
+    #[serde(default)]
+    pub pair_shard: Option<[usize; 2]>,
     #[serde(default = "default_tier_str")]
     pub tier: String,
     #[serde(default = "default_lobby_filter")]
@@ -881,6 +884,7 @@ pub fn screen_candidates(
         let ha = cm_prescreen_score(a, course_ground, course_dist, *sa);
         let hb = cm_prescreen_score(b, course_ground, course_dist, *sb);
         lb.cmp(&la).then_with(|| hb.cmp(&ha))
+            .then_with(|| a.id.cmp(&b.id)).then_with(|| sa.cmp(sb))
     });
     let locked_count = pairs
         .iter()
@@ -888,7 +892,17 @@ pub fn screen_candidates(
         .count();
     let max_pairs = 72usize.max(locked_count + 16);
     if pairs.len() > max_pairs {
-        pairs.truncate(max_pairs);
+        let mut chars = HashSet::new();
+        let (mut primary, extra): (Vec<_>, Vec<_>) = pairs.into_iter()
+            .partition(|(v, _)| locked_map.contains_key(&v.id) || chars.insert(v.chara_id));
+        primary.extend(extra);
+        primary.truncate(max_pairs);
+        pairs = primary;
+    }
+
+    if let Some([index, count]) = opts.pair_shard {
+        if index >= count { return Err("Invalid CM screening shard".into()); }
+        pairs = pairs.into_iter().skip(index).step_by(count).collect();
     }
 
     // 3. Fast CRN solo screening (`screen_seeds` races per candidate against 2 sampled opponent teams + 2 median teammates).
@@ -1015,6 +1029,8 @@ pub fn screen_candidates(
             .cmp(&a.locked)
             .then_with(|| b.score.total_cmp(&a.score))
             .then_with(|| b.solo_hp_rate.total_cmp(&a.solo_hp_rate))
+            .then_with(|| a.vet_id.cmp(&b.vet_id))
+            .then_with(|| a.style.cmp(&b.style))
     });
     let mut best_aces: Vec<ScreenedCandidate> = Vec::new();
     let mut seen_vet: HashSet<i32> = HashSet::new();
@@ -1282,28 +1298,29 @@ pub fn eval_comp_batch(
 mod tests {
     use super::*;
     use crate::packed::PackedGameData;
-    use std::path::Path;
 
-    fn load_test_data() -> Option<(GameData, CmPreset, Vec<Veteran>)> {
-        let data_path = Path::new("/working_dir/c_b73f9463e330d3ed/cm-phase1/tt_sim_data.bin.gz");
-        let preset_path =
-            Path::new("/working_dir/c_b73f9463e330d3ed/cm-phase1/sample-output/cm_presets_23.json");
-        let vets_path = Path::new("/working_dir/c_b73f9463e330d3ed/pant_veterans.json");
-        if !data_path.exists() || !preset_path.exists() || !vets_path.exists() {
-            return None;
-        }
-        let gz = std::fs::read(data_path).ok()?;
-        let data = PackedGameData::from_gz_bytes(&gz).ok()?;
-        let preset: CmPreset =
-            serde_json::from_str(&std::fs::read_to_string(preset_path).ok()?).ok()?;
-        let raw_vets: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(vets_path).ok()?).ok()?;
-        let vets_val = raw_vets
-            .get("veterans")
-            .or_else(|| raw_vets.get("data"))
-            .unwrap_or(&raw_vets);
-        let vets: Vec<Veteran> = serde_json::from_value(vets_val.clone()).ok()?;
-        Some((data, preset, vets))
+    // Use the shipped simulator data so missing local snapshots cannot silently skip tests.
+    fn load_test_data() -> (GameData, CmPreset, Vec<Veteran>) {
+        let gz = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/wasm/tt_sim_data.bin.gz")).unwrap();
+        let data = PackedGameData::from_gz_bytes(&gz).unwrap();
+        let vets = (1..=6).map(|id| serde_json::from_value(serde_json::json!({
+            "id": id, "charaId": 1000 + id, "cardId": 100001 + 100 * id,
+            "name": "Test", "title": "", "rankScore": 22000, "skills": [],
+            "speed": 1400, "stamina": 1200, "power": 1200, "guts": 900, "wit": 1100,
+            "aptitudes": {"short": 7, "mile": 7, "middle": 7, "long": 7, "turf": 7,
+                          "dirt": 7, "nige": 7, "senko": 7, "sashi": 7, "oikomi": 7}
+        })).unwrap()).collect();
+        let members: Vec<_> = (1..=3).map(|style| serde_json::json!({
+            "cardId": 101001 + style * 100, "charaId": 1010 + style, "style": style,
+            "stats": [1200, 1000, 1100, 800, 1000], "apt": [7, 7, 7], "skills": []
+        })).collect();
+        let teams: Vec<_> = (0..16).map(|i| serde_json::json!({
+            "id": i.to_string(), "band": "graded_a", "members": members
+        })).collect();
+        let preset = serde_json::from_value(serde_json::json!({
+            "meta": {"cmId": 23, "courseId": 10504}, "teams": teams
+        })).unwrap();
+        (data, preset, vets)
     }
 
     #[test]
@@ -1340,9 +1357,7 @@ mod tests {
 
     #[test]
     fn cm23_crn_determinism_and_custom_opponents() {
-        let Some((data, preset, vets)) = load_test_data() else {
-            return;
-        };
+        let (data, preset, vets) = load_test_data();
 
         let mut chosen: Vec<&Veteran> = Vec::new();
         for v in &vets {
@@ -1379,7 +1394,7 @@ mod tests {
         assert_eq!(r2[0].team_wins, r2[1].team_wins);
         assert_eq!(r2[0].member_wins, r2[1].member_wins);
         assert_eq!(r1[0].races, 20);
-        assert_eq!(r1[0].filtered_pool_size, 150);
+        assert_eq!(r1[0].filtered_pool_size, preset.teams.len());
         assert!(!r1[0].low_sample_warning);
 
         // Phase 4: Custom opponent test against weak custom team -> should win 100% of races (verifies 0-based finish_order == 0!)
@@ -1416,10 +1431,9 @@ mod tests {
 
     #[test]
     fn cm23_screen_candidates_splits_aces_and_supports() {
-        let Some((data, preset, vets)) = load_test_data() else {
-            return;
-        };
+        let (data, preset, vets) = load_test_data();
         let opts = CmScreenOptions {
+            pair_shard: None,
             tier: "graded_a".to_string(),
             lobby_filter: "all".to_string(),
             parfait: true,

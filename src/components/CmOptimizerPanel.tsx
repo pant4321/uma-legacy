@@ -1,6 +1,6 @@
 import { useState } from "react";
 import bundledSkillsRaw from "../data/skills.json";
-import { wilsonCI95, type CmCompEval, type CmOptimizeProgress, type CmOptimizeResult } from "../lib/cmTypes";
+import { cmGapMargin95, wilsonCI95, type CmCompEval, type CmOptimizeProgress, type CmOptimizeResult } from "../lib/cmTypes";
 import { APTITUDE_LETTERS, type Skill, type Veteran } from "../types";
 import { GroupedVeteranSelect } from "./CmCustomOpponents";
 import {
@@ -195,6 +195,9 @@ export function CmOptimizerPanel({
 
           <div className={styles.compList}>
             {optResult.topComps.map((comp, rankIdx) => {
+              const leader = optResult.topComps[0];
+              const gap = (leader.teamWins - comp.teamWins) / comp.races;
+              const margin = cmGapMargin95(comp.races, optResult.topComps.length);
               const ci = wilsonCI95(comp.teamWins, comp.races);
               const allExpanded = comp.vetIds.every((vid) => expandedKeys[`${comp.id}:${vid}`]);
               return (
@@ -207,6 +210,12 @@ export function CmOptimizerPanel({
                         {comp.teamWins}/{comp.races} wins · 95% CI {(ci[0] * 100).toFixed(1)}%–
                         {(ci[1] * 100).toFixed(1)}%
                       </span>
+                      {rankIdx > 0 && comp.races > 0 && leader.races === comp.races && (
+                        <span className={styles.kpiSub} title="Conservative 95% simultaneous bounds across all finalist pairs using shared simulation seeds.">
+                          Gap to #1 · {(gap * 100).toFixed(1)} ± {(margin * 100).toFixed(1)} percentage points
+                          {gap > margin ? " · Clear lead for #1" : " · Inconclusive at 95%"}
+                        </span>
+                      )}
                     </div>
                     <div className={styles.compCardActions}>
                       <button
