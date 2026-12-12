@@ -685,25 +685,6 @@ fn build_crn_schedule(
     out
 }
 
-/// Pareto dominance check for two veterans of the same `(chara_id, style)`:
-/// returns true if `a` strictly dominates `b` on speed, stamina, power, wit, and rank_score.
-/// Heuristic score for pre-screening Ace candidates before solo simulation.
-/// Rewards Distance S (+1,500 bonus) and course aptitudes so lean CM builds aren't
-/// crowded out by higher-rank Team Trials rating sticks.
-fn cm_prescreen_score(v: &Veteran, ground: i32, dist_m: i32, style: i32) -> i32 {
-    let dist_apt = vet_dist_apt(v, dist_m);
-    let surf_apt = vet_surface_apt(v, ground);
-    let style_apt = vet_style_apt(v, style);
-    let dist_s_bonus = if dist_apt >= 8 { 1500 } else { 0 };
-    let surf_s_bonus = if surf_apt >= 8 { 500 } else { 0 };
-    v.rank_score
-        + dist_apt * 1200
-        + dist_s_bonus
-        + surf_apt * 500
-        + surf_s_bonus
-        + style_apt * 250
-}
-
 /// Stage 1: Screen a full veteran roster into Ace Pool + Support Pool for CM Team Optimization.
 pub fn screen_candidates(
     veterans: &[Veteran],
@@ -814,104 +795,55 @@ pub fn screen_candidates(
         }
     }
 
-    // 2. Build Ace candidate (vet, style) pairs with surface/dist >= D (4).
-    // Group by (card_id, style) so alt costumes (e.g. OG Oguri vs xOguri) never crowd each other out,
-    // and avoid raw-stat Pareto pruning so skill-tuned CM builds aren't dropped by TT stat sticks.
-    let mut by_card_style: HashMap<(i32, i32), Vec<&Veteran>> = HashMap::new();
+    // Screen every eligible build before spending spare capacity on other styles.
+    // Rank score and costume never decide which veterans get to race.
+    let mut pairs = Vec::new();
+    let mut extra_styles = Vec::new();
     for v in veterans {
-        let is_locked = locked_map.contains_key(&v.id);
-        if !is_locked
+        let locked_style = locked_map.get(&v.id);
+        if locked_style.is_none()
             && (vet_surface_apt(v, course_ground) < 4 || vet_dist_apt(v, course_dist) < 4)
         {
             continue;
         }
-        let styles: Vec<i32> = if let Some(Some(ls)) = locked_map.get(&v.id) {
-            vec![(*ls).clamp(1, 4)]
-        } else {
-            let best_apt = (1..=4).map(|st| vet_style_apt(v, st)).max().unwrap_or(1);
-            (1..=4)
-                .filter(|&st| {
-                    let a = vet_style_apt(v, st);
-                    a >= 5 && a >= best_apt - 1
-                })
-                .collect()
-        };
-        for st in styles {
-            by_card_style.entry((v.card_id, st)).or_default().push(v);
+        if let Some(Some(style)) = locked_style {
+            pairs.push((v, (*style).clamp(1, 4)));
+            continue;
+        }
+        let mut styles = [1, 2, 3, 4];
+        styles.sort_by_key(|&st| std::cmp::Reverse(vet_style_apt(v, st)));
+        let best = vet_style_apt(v, styles[0]);
+        if best < 5 && locked_style.is_none() { continue; }
+        pairs.push((v, styles[0]));
+        for &st in &styles[1..] {
+            let apt = vet_style_apt(v, st);
+            if apt >= 5 && apt >= best - 1 { extra_styles.push((v, st)); }
         }
     }
+    extra_styles.sort_by_key(|(v, st)| std::cmp::Reverse(vet_style_apt(v, *st)));
+    pairs.extend(extra_styles.into_iter().take(72usize.saturating_sub(pairs.len())));
 
-    let mut pairs: Vec<(&Veteran, i32)> = Vec::new();
-    for ((_, st), group) in &by_card_style {
-        // Keep all locked builds + top 2 builds per (card_id, style) by CM pre-screen score,
-        // plus the highest-distance-aptitude build if it isn't already in the top 2.
-        let mut sorted_group = group.clone();
-        sorted_group.sort_by(|a, b| {
-            let la = locked_map.contains_key(&a.id);
-            let lb = locked_map.contains_key(&b.id);
-            let sa = cm_prescreen_score(a, course_ground, course_dist, *st);
-            let sb = cm_prescreen_score(b, course_ground, course_dist, *st);
-            lb.cmp(&la).then_with(|| sb.cmp(&sa))
-        });
-
-        let mut picked_ids: HashSet<i32> = HashSet::new();
-        let mut non_locked_kept = 0usize;
-        for &v in &sorted_group {
-            let is_locked = locked_map.contains_key(&v.id);
-            if is_locked || non_locked_kept < 2 {
-                if !is_locked {
-                    non_locked_kept += 1;
-                }
-                picked_ids.insert(v.id);
-                pairs.push((v, *st));
-            }
-        }
-        // Preserve the best Distance-aptitude build for this (card_id, style) if missed.
-        if let Some(&best_dist_vet) = sorted_group
-            .iter()
-            .max_by_key(|v| (vet_dist_apt(v, course_dist), v.rank_score))
-        {
-            if !picked_ids.contains(&best_dist_vet.id) {
-                pairs.push((best_dist_vet, *st));
-            }
-        }
-    }
-
-    // Cap total solo-screened pairs (keep all locked + top 72 by CM pre-screen heuristic).
-    pairs.sort_by(|(a, sa), (b, sb)| {
-        let la = locked_map.contains_key(&a.id);
-        let lb = locked_map.contains_key(&b.id);
-        let ha = cm_prescreen_score(a, course_ground, course_dist, *sa);
-        let hb = cm_prescreen_score(b, course_ground, course_dist, *sb);
-        lb.cmp(&la).then_with(|| hb.cmp(&ha))
-            .then_with(|| a.id.cmp(&b.id)).then_with(|| sa.cmp(sb))
-    });
-    let locked_count = pairs
-        .iter()
-        .filter(|(v, _)| locked_map.contains_key(&v.id))
-        .count();
-    let max_pairs = 72usize.max(locked_count + 16);
-    if pairs.len() > max_pairs {
-        let mut chars = HashSet::new();
-        let (mut primary, extra): (Vec<_>, Vec<_>) = pairs.into_iter()
-            .partition(|(v, _)| locked_map.contains_key(&v.id) || chars.insert(v.chara_id));
-        primary.extend(extra);
-        primary.truncate(max_pairs);
-        pairs = primary;
-    }
+    // Compare runners with the same real teammates where possible. Honor locks
+    // first and skip other builds of any character already on this team.
+    let roster: HashMap<_, _> = veterans.iter().map(|v| (v.id, v)).collect();
+    let anchors: Vec<_> = pairs.iter().filter(|(v, _)| locked_map.contains_key(&v.id))
+        .copied().chain(kept_supports.iter().map(|s| (roster[&s.vet_id], s.style))).collect();
 
     if let Some([index, count]) = opts.pair_shard {
         if index >= count { return Err("Invalid CM screening shard".into()); }
         pairs = pairs.into_iter().skip(index).step_by(count).collect();
     }
 
-    // 3. Fast CRN solo screening (`screen_seeds` races per candidate against 2 sampled opponent teams + 2 median teammates).
+    // Use common opponents and race conditions across builds.
     let seeds = opts.screen_seeds.max(4);
     let schedule = build_crn_schedule(pool.len(), tier, opts.parfait, seeds, opts.seed_base);
     let median_team = pool[pool.len() / 2];
 
     let mut screened_aces: Vec<ScreenedCandidate> = Vec::with_capacity(pairs.len());
     for (v, st) in &pairs {
+        let mut chars = HashSet::from([v.chara_id]);
+        let teammates: Vec<_> = anchors.iter().filter(|(a, _)| chars.insert(a.chara_id))
+            .take(2).copied().collect();
         let mut wins = 0usize;
         let mut top3 = 0usize;
         let mut hp_ok = 0usize;
@@ -923,11 +855,17 @@ pub fn screen_candidates(
             let mut raw_horses: Vec<HorseInput> = Vec::with_capacity(9);
             let mut raw_scores: Vec<i32> = Vec::with_capacity(9);
 
-            // Slot 0: candidate being screened; Slots 1..3: generic teammates from median team.
+            // Fall back to the median preset only when roster anchors are missing.
             let (ch, csc) = vet_to_cm_horse(v, *st, 1, slot.moods[0]);
             raw_horses.push(ch);
             raw_scores.push(csc);
             for k in 0..2 {
+                if let Some(&(mate, style)) = teammates.get(k) {
+                    let (h, sc) = vet_to_cm_horse(mate, style, 1, slot.moods[1 + k]);
+                    raw_horses.push(h);
+                    raw_scores.push(sc);
+                    continue;
+                }
                 let tm = &median_team.members[k];
                 let (h, sc) = preset_member_to_horse(
                     tm,
@@ -1427,6 +1365,25 @@ mod tests {
         let rc = eval_comp_batch(&vets, &[comp], &preset, &custom_opts, &data).unwrap();
         assert_eq!(rc[0].team_wins, 10, "Strong team must win 10/10 vs 350-stat custom team (0-based finish_order == 0)");
         assert!(!rc[0].low_sample_warning);
+    }
+
+    #[test]
+    fn screen_includes_all_eligible_builds_of_one_costume() {
+        let (data, preset, mut vets) = load_test_data();
+        for v in &mut vets {
+            v.card_id = 100602;
+            v.chara_id = 1006;
+            v.aptitudes.oikomi = 8;
+            v.aptitudes.nige = 3;
+            v.aptitudes.senko = 3;
+            v.aptitudes.sashi = 3;
+            v.rank_score += v.id;
+        }
+        vets[0].aptitudes.middle = 8;
+        let opts: CmScreenOptions = serde_json::from_str(r#"{"screenSeeds":4}"#).unwrap();
+        let result = screen_candidates(&vets, &preset, &opts, &[], &data).unwrap();
+        assert_eq!(result.screened_pairs, vets.len());
+        assert!(vets.iter().all(|v| result.aces.iter().any(|a| a.vet_id == v.id && a.style == 4)));
     }
 
     #[test]

@@ -79,11 +79,13 @@ export function generateCmCandidateComps(
     }
     return [...first, ...rest].slice(0, limit);
   }
-  const aces = shortlist(screen.aces, 10);
+  // Include both the best simulated builds and distinct-character coverage.
+  const bestBuilds = screen.aces.filter(c => !lockedChars.has(c.charaId)).slice(0, 10);
+  const aces = [...new Set([...bestBuilds, ...shortlist(screen.aces, 10)])];
   const supports = shortlist(screen.supports, screen.supports.length);
 
   const seen = new Set<string>();
-  const scored: Array<{ comp: CmComp; prior: number; strategy: string }> = [];
+  const scored: Array<{ comp: CmComp; prior: number; strategy: string; aceIds: number[] }> = [];
 
   const tryAdd = (trio: ScreenedCandidate[], bonus = 0) => {
     if (trio.length !== 3) return;
@@ -109,6 +111,7 @@ export function generateCmCandidateComps(
         styles: [sorted[0].style, sorted[1].style, sorted[2].style],
       },
       prior,
+      aceIds: sorted.filter(c => c.role === "ace").map(c => c.vetId),
       strategy: sorted.map(c => c.role).sort().join("|"),
     });
   };
@@ -163,7 +166,16 @@ export function generateCmCandidateComps(
       selected.add(entry);
     }
   }
-  for (const entry of scored) selected.add(entry);
+  // Give each top build the strongest available teammates. Then rotate
+  // between ace counts so raw debuff points cannot consume the entire budget.
+  for (const ace of bestBuilds) {
+    const entry = scored.find(e => e.aceIds.includes(ace.vetId));
+    if (entry) selected.add(entry);
+  }
+  const families = [3, 2, 1, 0].map(n => scored.filter(e => e.aceIds.length === n && !selected.has(e)));
+  for (let i = 0; selected.size < maxComps && selected.size < scored.length; i++) {
+    for (const family of families) if (family[i]) selected.add(family[i]);
+  }
   return [...selected].slice(0, maxComps).sort((a, b) => b.prior - a.prior).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
 }
 

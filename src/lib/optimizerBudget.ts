@@ -3,9 +3,9 @@ import { mobileDevice } from "./simWorkerPool";
 // Keep the same candidates and constraints. Reduce repeated simulations first.
 
 const budgets = {
-  light: { cmScreen: 12, cmRounds: [30, 90, 300], ttFirst: 3, ttSecond: 8, ttTeams: 3 },
-  balanced: { cmScreen: 24, cmRounds: [45, 160, 600], ttFirst: 4, ttSecond: 14, ttTeams: 4 },
-  full: { cmScreen: 36, cmRounds: [60, 240, 1000], ttFirst: 4, ttSecond: 20, ttTeams: 6 },
+  light: { cmScreen: 8, cmRounds: [30, 90, 300], ttFirst: 3, ttSecond: 8, ttTeams: 3 },
+  balanced: { cmScreen: 12, cmRounds: [45, 160, 600], ttFirst: 4, ttSecond: 14, ttTeams: 4 },
+  full: { cmScreen: 18, cmRounds: [60, 240, 1000], ttFirst: 4, ttSecond: 20, ttTeams: 6 },
 } as const;
 
 export function optimizerBudget(

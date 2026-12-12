@@ -26,6 +26,18 @@ describe("CM selection", () => {
     expect(() => generateCmCandidateComps(pool, [{ vetId: 1 }, { vetId: 2 }])).toThrow(/distinct/);
   });
 
+  it("tests a strong alternate build even with ten other characters and high-scoring supports", () => {
+    const aces = [candidate(1), candidate(2, 1), ...Array.from({ length: 12 }, (_, i) => candidate(i + 3))];
+    const supports = Array.from({ length: 8 }, (_, i) => ({
+      ...candidate(100 + i, 100 + i, "debuffer"), score: 30 - i,
+    }));
+    const teams = generateCmCandidateComps(screen(aces, supports));
+    expect(teams).toHaveLength(80);
+    expect(teams.some(c => c.vetIds.join() === "2,100,101")).toBe(true);
+    expect(teams.every(c => !(c.vetIds.includes(1) && c.vetIds.includes(2)))).toBe(true);
+    expect(teams.filter(c => c.vetIds.every(id => id < 100)).length).toBeGreaterThan(10);
+  });
+
   it("reserves role mixes even when triple aces could fill the entire budget", () => {
     const pool = screen(Array.from({ length: 10 }, (_, i) => candidate(i + 1)), [
       candidate(11, 11, "debuffer"), candidate(12, 12, "debuffer"),

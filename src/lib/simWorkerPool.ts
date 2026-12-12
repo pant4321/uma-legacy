@@ -143,7 +143,7 @@ export async function getSimWorkerPool(onLoading?: () => void): Promise<WorkerHa
     poolPromise = (async () => {
       onLoading?.();
       const wasmJsUrl = assetUrl("wasm/uma_tt_sim_wasm.js");
-      const wasmBgUrl = assetUrl("wasm/uma_tt_sim_wasm_bg.wasm?v=pair-shard-1");
+      const wasmBgUrl = assetUrl("wasm/uma_tt_sim_wasm_bg.wasm?v=team-screen-2");
       const dataUrl = assetUrl("wasm/tt_sim_data.bin.gz");
 
       const resp = await fetch(dataUrl);
