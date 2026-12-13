@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { generateCmCandidateComps } from "../lib/cmOptimizer";
 import bundledSkillsRaw from "../data/skills.json";
 import { cmGapMargin95, wilsonCI95, type CmCompEval, type CmOptimizeProgress, type CmOptimizeResult } from "../lib/cmTypes";
 import { APTITUDE_LETTERS, type Skill, type Veteran } from "../types";
@@ -31,6 +32,74 @@ function distAptKey(distM: number): { label: string; apt: (v: Veteran) => number
   if (distM <= 1800) return { label: "Mile", apt: (v) => v.aptitudes.mile };
   if (distM <= 2400) return { label: "Med", apt: (v) => v.aptitudes.middle };
   return { label: "Long", apt: (v) => v.aptitudes.long };
+}
+
+function SearchTrace({ trace, screen, vetById }: {
+  screen: CmOptimizeResult["screen"];
+  trace: NonNullable<CmOptimizeResult["trace"]>;
+  vetById: Map<number, Veteran>;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [includeSkipped, setIncludeSkipped] = useState(false);
+  // Reconstruct the preliminary list on demand instead of persisting thousands of teams.
+  const skipped = useMemo(() => {
+    if (!open || !includeSkipped) return [];
+    const key = (c: { vetIds: number[]; styles: number[] }) => c.vetIds.join() + ":" + c.styles.join();
+    const tested = new Set(trace.teams.map(key));
+    return generateCmCandidateComps(screen, trace.locked, Infinity).flatMap((c, index) =>
+      tested.has(key(c)) ? [] : [{ ...c, id: "skip_" + index, source: "Skipped · preliminary rank #" + (index + 1), rounds: [] }]);
+  }, [screen, trace, open, includeSkipped]);
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const rows = open ? [...trace.teams, ...skipped].map(team => {
+    const labels = team.vetIds.map((id, i) => {
+      const v = vetById.get(id);
+      return `${v?.name ?? id} · ${v?.rankScore ?? ""} · ${STYLE_LABELS[team.styles[i]]}`;
+    });
+    return { team, labels };
+  }).filter(({ team, labels }) => {
+    const text = [...labels, ...team.vetIds].join(" ").toLowerCase().replaceAll(",", "");
+    return words.every(w => text.includes(w.replaceAll(",", "")));
+  }) : [];
+
+  return (
+    <details className={styles.detailsBox} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className={styles.detailsSummary}>Search trace · {trace.teams.length} teams tested</summary>
+      {open && <>
+        <p className={styles.sectionHint}>
+          {trace.snapshot} · {trace.tier} · {trace.customTeams ? `${trace.customTeams} custom teams` : trace.lobby}
+          {trace.parfait ? " · Great mood" : " · Random mood"} · {trace.screenSeeds} screening races per build/style
+        </p>
+        <p className={styles.sectionHint}>
+          Search by name, rating, ID or style. Each round shows rank and wins. The last round shown is where
+          the team finished. Round 2 reserves places for distinct trios and rechecks the strongest full style grid.
+        </p>
+        <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+          className={styles.selectInput} aria-label="Filter search trace" placeholder="e.g. Grass Rudolf" />
+        <a className={styles.traceDownload} download="cm-search-trace.json"
+          href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(trace))}`}>
+          Save trace
+        </a>
+        <label className={styles.checkGroup}>
+          <input type="checkbox" checked={includeSkipped} onChange={e => setIncludeSkipped(e.target.checked)} />
+          Include generated teams skipped before simulation
+        </label>
+        <div className={styles.traceList}>
+          {!rows.length && <p>No matching teams. Try fewer names or omit the style.</p>}
+          {rows.length > 200 && <p>Showing the first 200 of {rows.length} matches. Narrow the search to see more.</p>}
+          {rows.slice(0, 200).map(({ team, labels }) => (
+            <div key={team.id}>
+              <strong>{team.source === "initial" ? "Initial selection" : team.source === "refinement" ? "Debuffer refinement" : team.source}</strong>
+              {labels.map(label => <div key={label}>{label}</div>)}
+              {team.rounds.map((r, i) => (
+                <div key={i}>Round {i + 1} · #{r.rank} · {r.wins}/{r.races} wins ({fmtPct(r.wins, r.races)})</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </>}
+    </details>
+  );
 }
 
 interface Props {
@@ -329,6 +398,7 @@ export function CmOptimizerPanel({
             })}
           </div>
 
+          {optResult.trace && <SearchTrace trace={optResult.trace} screen={optResult.screen} vetById={vetById} />}
           <details className={styles.detailsBox}>
             <summary className={styles.detailsSummary}>
               Screening details · {optResult.screen.aces.length} aces, {optResult.screen.supports.length} supports ·{" "}

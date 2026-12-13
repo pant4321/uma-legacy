@@ -195,3 +195,31 @@ it("places a single mobile run action after the CM settings and starts with filt
     small.mockRestore();
   }
 });
+
+it("shows the CM search trace and reuses a finalist at the exact Lab race count", async () => {
+  const team = { id: "refine_1", vetIds: [1, 2, 3], styles: [4, 3, 2] };
+  cm.mockResolvedValue({
+    screen: { aces: [], supports: [] }, elapsedMs: 1000, totalCompsTested: 1,
+    topComps: [{
+      ...team, races: 600, teamWins: 246, winsByArchetype: {}, memberWins: [0, 0, 246],
+      memberTop3: [0, 0, 300], memberHpSurvived: [0, 0, 600],
+      memberFullSpurt: [0, 0, 500], memberUniqueProcs: [0, 0, 400],
+    }],
+    trace: { snapshot: "test", locked: [], teams: [
+      { ...team, source: "refinement", rounds: [{ rank: 61, wins: 13, races: 45 }] },
+    ] },
+  });
+  await mount();
+  await click("Champions Meeting");
+  await click("Optimize 3-Uma Team");
+  const summary = Array.from(el.querySelectorAll("summary")).find(s => s.textContent?.includes("Search trace"))!;
+  await act(async () => {
+    summary.parentElement!.setAttribute("open", "");
+    summary.parentElement!.dispatchEvent(new Event("toggle"));
+  });
+  expect(el.textContent).toContain("13/45 wins");
+  await click("Open in A/B Lab");
+  expect(el.textContent).toContain("246/600 wins");
+  await click("Evaluate Team (600)");
+  expect(lab).not.toHaveBeenCalled();
+});

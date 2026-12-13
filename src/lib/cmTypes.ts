@@ -1,3 +1,5 @@
+export const CM_VALIDATION_SEED = 230_000;
+
 export type CmTier = 'finals' | 'graded_a' | 'graded_b' | 'open';
 
 export type CmLobbyFilter =
@@ -157,7 +159,23 @@ export interface CmOptimizeProgress {
   bestWinRate?: number;
 }
 
+export interface CmSearchTrace {
+  snapshot: string;
+  tier: CmTier;
+  lobby: CmLobbyFilter;
+  parfait: boolean;
+  customTeams: number;
+  locked: CmLockedSlot[];
+  screenSeeds: number;
+  seedBases: number[];
+  teams: (CmComp & {
+    source: "initial" | "refinement";
+    rounds: { rank: number; wins: number; races: number }[];
+  })[];
+}
+
 export interface CmOptimizeResult {
+  trace?: CmSearchTrace;
   screen: CmScreenResult;
   topComps: CmCompEval[];
   totalCompsTested: number;

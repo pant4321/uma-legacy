@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { generateCmCandidateComps } from "./cmOptimizer";
-import { cmGapMargin95, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
+import { finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
+import { cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
 
 function candidate(vetId: number, charaId = vetId, role: ScreenedCandidate["role"] = "ace"): ScreenedCandidate {
   return {
@@ -56,4 +56,58 @@ describe("CM selection", () => {
     expect(cmGapMargin95(1000, 2)).toBeLessThan(cmGapMargin95(1000, 5));
     expect(cmGapMargin95(4000, 5)).toBeCloseTo(cmGapMargin95(1000, 5) / 2);
   });
+});
+
+it("tests all style pairs including End Grass and Pace Rudolf while respecting locks", () => {
+  const supports = [3123, 3132, 3148].map(id => ({
+    ...candidate(id, id, "debuffer"), style: id === 3132 ? 2 as const : 3 as const,
+  }));
+  const veterans = [3123, 3132, 3148, 90001].map(id => ({
+    id, charaId: id, aptitudes: { nige: 2, senko: 7, sashi: id === 3132 ? 6 : 7, oikomi: 3 },
+  })) as VeteranLike[];
+  const teams = generateCmCandidateComps(screen([candidate(90001)], supports))
+    .filter(c => c.vetIds.includes(3132));
+  const refined = refineDebuffers(teams, supports, veterans, []);
+  expect(refined).toContainEqual(expect.objectContaining({
+    vetIds: [3123, 3148, 90001], styles: [3, 2, 1],
+  }));
+  const pair = refined.filter(c => c.vetIds.join() === "3123,3148,90001");
+  expect(new Set(pair.map(c => c.styles.join())).size).toBe(16);
+  expect(pair.some(c => c.styles.join() === "4,3,1")).toBe(true);
+  expect(refined.length).toBeLessThanOrEqual(48);
+  expect(new Set(refined.map(c => c.id)).size).toBe(refined.length);
+  const fixed = refineDebuffers(teams, supports, veterans, [{ vetId: 3132, style: 2 }]);
+  expect(fixed.every(c => c.styles[c.vetIds.indexOf(3132)] === 2)).toBe(true);
+});
+
+it("gives two leading builds distinct support pairs despite duplicate high-prior supports", () => {
+  const aces = Array.from({ length: 12 }, (_, i) => candidate(i + 1, i < 2 ? 1 : i + 1));
+  const supports = [30, 30, 31, 32, 33, 33, 31, 32].map((charaId, i) => ({
+    ...candidate(100 + i, charaId, "debuffer"), score: 16 - i,
+  }));
+  const teams = generateCmCandidateComps(screen(aces, supports));
+  expect(teams).toHaveLength(80);
+  for (const id of [1, 2]) {
+    expect(teams.some(t => t.vetIds.join() === [id, 102, 103].join())).toBe(true);
+  }
+});
+
+it("rechecks unlucky styles of the strongest complete trio without starving distinct teams", () => {
+  const grid = (id: number, wins: number) => Array.from({ length: 16 }, (_, i) => ({
+    id: id + "_" + i, vetIds: [id, 101, 102], styles: [2, 1 + Math.floor(i / 4), 1 + i % 4],
+    teamWins: i === 15 ? 1 : wins, races: 45,
+  } as CmCompEval));
+  const strong = grid(1, 19);
+  const distinct = Array.from({ length: 10 }, (_, i) => grid(i + 3, 12)[0]);
+  const ranked = [...strong, ...grid(2, 17), ...distinct].sort((a, b) => b.teamWins - a.teamWins);
+  const promoted = promoteTeams(ranked, 20);
+  expect(promoted).toContain(strong[15]);
+  expect(promoted).toContain(distinct[0]);
+  expect(promoted.length).toBeLessThanOrEqual(35);
+});
+
+it("extends close finals within budget and keeps a clear cutoff", () => {
+  const rows = (wins: number[]) => wins.map(teamWins => ({ teamWins, races: 160 } as CmCompEval));
+  expect(finalists(rows([61, 60, 59, 58, 57, 57, 56, 55, 55, 54, 54]))).toHaveLength(10);
+  expect(finalists(rows([61, 60, 59, 58, 57, 40]))).toHaveLength(5);
 });

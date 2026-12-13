@@ -1,3 +1,4 @@
+import { CM_VALIDATION_SEED } from "./cmTypes";
 import type { RunSession } from "./optimizerSession";
 import { optimizerBudget } from "./optimizerBudget";
 import type {
@@ -172,11 +173,129 @@ export function generateCmCandidateComps(
     const entry = scored.find(e => e.aceIds.includes(ace.vetId));
     if (entry) selected.add(entry);
   }
+  // Cover distinct debuffer pairings before spending more of the one-ace
+  // budget on repeat builds of the same pair. Alternate between leading aces.
+  const debuffers = new Map(supports.filter(s => s.role === "debuffer").map(s => [s.vetId, s.charaId]));
+  const pairs = new Map<string, typeof scored>();
+  for (const entry of scored) {
+    if (entry.aceIds.length !== 1) continue;
+    const ids = entry.comp.vetIds.filter(id => debuffers.has(id) && id !== entry.aceIds[0]);
+    if (ids.length !== 2) continue;
+    const key = ids.map(id => debuffers.get(id)).sort().join(",");
+    const options = pairs.get(key) ?? [];
+    if (!options.some(e => e.aceIds[0] === entry.aceIds[0])) options.push(entry);
+    pairs.set(key, options);
+  }
+  const pairBudget = Math.floor(maxComps / 4);
+  let covered = 0;
+  for (let i = 0; i < bestBuilds.length && covered < pairBudget; i++) {
+    for (const options of pairs.values()) {
+      if (options[i]) {
+        selected.add(options[i]);
+        if (++covered >= pairBudget) break;
+      }
+    }
+  }
   const families = [3, 2, 1, 0].map(n => scored.filter(e => e.aceIds.length === n && !selected.has(e)));
   for (let i = 0; selected.size < maxComps && selected.size < scored.length; i++) {
     for (const family of families) if (family[i]) selected.add(family[i]);
   }
   return [...selected].slice(0, maxComps).sort((a, b) => b.prior - a.prior).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
+}
+
+// Revisit debuffer pairs around the leaders before eliminating teams. An
+// off-style debuffer may help the team even when its own finish suffers.
+export function refineDebuffers(
+  leaders: CmComp[], supports: ScreenedCandidate[], veterans: VeteranLike[], locked: CmLockedSlot[],
+  tested: CmComp[] = leaders,
+): CmComp[] {
+  const pool = supports.filter(s => s.role === "debuffer");
+  const roster = new Map(veterans.map(v => [v.id, v]));
+  const fixed = new Set(locked.map(l => l.vetId));
+  const key = (c: CmComp) => c.vetIds.map((id, i) => id + ":" + c.styles[i]).join("|");
+  const seen = new Set(tested.map(key));
+  const result: CmComp[] = [];
+  const choices = (id: number, style: CmComp["styles"][number]) =>
+    fixed.has(id) || !pool.some(s => s.vetId === id) ? [style] : [1, 2, 3, 4] as const;
+
+  // Cover all six pairings of four leading debuffers at first-round depth.
+  const limit = 6 * 4 * 4;
+  function addVariants(team: CmComp) {
+    const [a, b, c] = team.vetIds.map((id, i) => choices(id, team.styles[i]));
+    const fresh: CmComp[] = [];
+    for (const x of a) for (const y of b) for (const z of c) {
+      const next: CmComp = { ...team, id: "refine_" + (result.length + fresh.length), styles: [x, y, z] };
+      if (!seen.has(key(next))) fresh.push(next);
+    }
+    // A partial grid in loop order would favor Front.
+    if (result.length + fresh.length > limit) return;
+    for (const c of fresh) seen.add(key(c));
+    result.push(...fresh);
+  }
+
+  // Try supports from the highest-ranked teams first, regardless of their screening score.
+  const rankedIds = new Set(leaders.flatMap(team => team.vetIds));
+  const leading = [...rankedIds].flatMap(id => pool.filter(s => s.vetId === id));
+  for (const team of leaders) {
+    addVariants(team);
+    const slots = team.vetIds.map((id, i) => ({ id, style: team.styles[i] }));
+    for (const other of leading) {
+      if (result.length >= limit) return result;
+      if (slots.some(s => roster.get(s.id)?.charaId === other.charaId)) continue;
+      for (const slot of slots) {
+        if (fixed.has(slot.id) || !leading.some(s => s.vetId === slot.id)) continue;
+        const swap = slots.map(s => s === slot ? { id: other.vetId, style: other.style } : s)
+          .sort((a, b) => a.id - b.id);
+        addVariants({
+          id: "", vetIds: [swap[0].id, swap[1].id, swap[2].id],
+          styles: [swap[0].style, swap[1].style, swap[2].style],
+        });
+      }
+    }
+  }
+  return result;
+}
+
+// Don't let many correlated style variants of one trio eliminate other
+// competitive teams. Keep half the places for the best distinct trios.
+export function promoteTeams(ranked: CmCompEval[], limit: number) {
+  const seen = new Set<string>();
+  const selected = new Set<CmCompEval>();
+  for (const e of ranked) {
+    const key = e.vetIds.join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selected.add(e);
+    if (selected.size >= Math.floor(limit / 2)) break;
+  }
+  for (const e of ranked) {
+    if (selected.size >= limit) break;
+    selected.add(e);
+  }
+  // For complete 4x4 grids, compare trios across styles. Recheck every
+  // style of the strongest trio on fresh opponents, including unlucky starts.
+  const groups = new Map<string, CmCompEval[]>();
+  for (const e of ranked) {
+    const key = e.vetIds.join(",");
+    const group = groups.get(key) ?? [];
+    group.push(e);
+    groups.set(key, group);
+  }
+  const wins = (group: CmCompEval[]) => group.reduce((sum, e) => sum + e.teamWins, 0);
+  const best = [...groups.values()].filter(g => g.length === 16).sort((a, b) => wins(b) - wins(a))[0];
+  for (const e of best ?? []) selected.add(e);
+  return ranked.filter(e => selected.has(e));
+}
+
+// A hard top-five cut can separate teams by just one win. Allow up to
+// twice the usual final-round work for teams within one standard error
+// of fifth place. This is a search heuristic, not a significance test.
+export function finalists(ranked: CmCompEval[]) {
+  if (ranked.length <= 5) return ranked;
+  const cutoff = ranked[4];
+  const p = cutoff.teamWins / cutoff.races;
+  const slack = Math.sqrt(cutoff.races * p * (1 - p));
+  return ranked.slice(0, 10).filter(e => e.teamWins >= cutoff.teamWins - slack);
 }
 
 export interface CmRunnerBackend {
@@ -220,6 +339,7 @@ export async function runCmOptimize(
     candidateCount: veterans.length,
   });
 
+  const seedBases = [500_000, 610_000, 620_000, CM_VALIDATION_SEED];
   const screen = await backend.screenCandidates(
     veterans,
     preset,
@@ -228,7 +348,7 @@ export async function runCmOptimize(
       lobbyFilter: baseOpts.lobbyFilter,
       parfait: baseOpts.parfait,
       screenSeeds: cmScreen,
-      seedBase: 500_000,
+      seedBase: seedBases[0],
       maxAces: 72,
       maxSupports: 8,
       customOpponents: baseOpts.customOpponents,
@@ -268,38 +388,50 @@ export async function runCmOptimize(
     await backend.evalComps(veterans, allComps, preset, {
       ...baseOpts,
       seeds: first,
-      seedBase: 610_000,
+      seedBase: seedBases[1],
     }),
   );
   checkAbort();
 
-  const r2Comps = r1.slice(0, 20).map((e) => ({
-    id: e.id,
-    vetIds: e.vetIds as [number, number, number],
-    styles: e.styles as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4],
-  }));
+  const byId = new Map(allComps.map(c => [c.id, c]));
+  const leaders = r1.slice(0, 20).map(e => byId.get(e.id)!);
+  const variants = refineDebuffers(leaders, screen.supports, veterans, locked, allComps);
+  let rankedFirst = r1;
+  if (variants.length) {
+    onProgress?.({
+      stage: 'round1',
+      label: `Checking debuffer swaps and styles · ${variants.length} teams × ${first} races`,
+      completedUnits: 0,
+      totalUnits: variants.length,
+      candidateCount: variants.length,
+    });
+    // Same opponents and sample size as the original teams, then fresh races in round 2.
+    const extra = await backend.evalComps(veterans, variants, preset, {
+      ...baseOpts, seeds: first, seedBase: seedBases[1],
+    });
+    checkAbort();
+    for (const c of variants) byId.set(c.id, c);
+    rankedFirst = rankEvals([...r1, ...extra]);
+  }
+  const r2Comps = promoteTeams(rankedFirst, 20).map(e => byId.get(e.id)!);
   onProgress?.({
     stage: 'round2',
     label: `Round 2: ${r2Comps.length} comps × ${second} races`,
     completedUnits: 0,
     totalUnits: r2Comps.length,
     candidateCount: r2Comps.length,
-    bestWinRate: r1[0].teamWins / Math.max(1, r1[0].races),
+    bestWinRate: rankedFirst[0].teamWins / Math.max(1, rankedFirst[0].races),
   });
   const r2 = rankEvals(
     await backend.evalComps(veterans, r2Comps, preset, {
       ...baseOpts,
       seeds: second,
-      seedBase: 620_000,
+      seedBase: seedBases[2],
     }),
   );
   checkAbort();
 
-  const r3Comps = r2.slice(0, 5).map((e) => ({
-    id: e.id,
-    vetIds: e.vetIds as [number, number, number],
-    styles: e.styles as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4],
-  }));
+  const r3Comps = finalists(r2).map(e => byId.get(e.id)!);
   onProgress?.({
     stage: 'round3',
     label: `Round 3: Top ${r3Comps.length} comps × ${final} races`,
@@ -312,7 +444,7 @@ export async function runCmOptimize(
     await backend.evalComps(veterans, r3Comps, preset, {
       ...baseOpts,
       seeds: final,
-      seedBase: 630_000,
+      seedBase: seedBases[3],
     }),
   );
 
@@ -326,10 +458,24 @@ export async function runCmOptimize(
     bestWinRate: r3[0]?.teamWins / Math.max(1, r3[0]?.races ?? 1),
   });
 
+  const rounds = [rankedFirst, r2, r3].map(round => new Map(round.map((e, index) => [
+    e.id, { rank: index + 1, wins: e.teamWins, races: e.races },
+  ])));
+  const initial = new Set(allComps.map(c => c.id));
   return {
     screen,
+    trace: {
+      snapshot: preset.meta.snapshotId, tier: baseOpts.tier, lobby: baseOpts.lobbyFilter,
+      parfait: baseOpts.parfait, customTeams: baseOpts.customOpponents?.length ?? 0,
+      locked, screenSeeds: cmScreen, seedBases,
+      teams: rankedFirst.map(e => ({
+        ...byId.get(e.id)!,
+        source: initial.has(e.id) ? "initial" : "refinement",
+        rounds: rounds.flatMap(round => round.has(e.id) ? [round.get(e.id)!] : []),
+      })),
+    },
     topComps: r3,
-    totalCompsTested: allComps.length,
+    totalCompsTested: allComps.length + variants.length,
     elapsedMs: performance.now() - t0,
   };
 }

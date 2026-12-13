@@ -827,3 +827,26 @@
   .styleRow .segBtn { min-width: 44px; }
   .slotGrid { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
 }
+
+.traceDownload {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 0.75rem;
+  color: #a8cbff;
+  font-size: 0.88rem;
+}
+
+.traceList {
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+}
+
+.traceList > div {
+  border-top: 1px solid #334155;
+  padding-block: 0.75rem;
+  line-height: 1.6;
+}

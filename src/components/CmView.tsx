@@ -192,7 +192,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
     if (!preset || !saved || restored.current) return;
     restored.current = true;
     const cfg = saved.config;
-    if (cfg.presetKey !== fingerprint(["team-screen-v2", preset])) return;
+    if (cfg.presetKey !== fingerprint(["team-screen-v3", preset])) return;
     setTier(cfg.tier);
     setLobbyFilter(cfg.lobbyFilter);
     setParfait(cfg.parfait);
@@ -221,7 +221,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
 
   const [optHistory] = useState(() => new ResultHistory<CmOptimizeResult>(12, "cm-opt"));
   const [labHistory] = useState(() => new ResultHistory<CmCompEval>(40, "cm-lab"));
-  const presetKey = useMemo(() => fingerprint(["team-screen-v2", preset]), [preset]);
+  const presetKey = useMemo(() => fingerprint(["team-screen-v3", preset]), [preset]);
   const config: CmSnapshot = {
     cmId: preset?.meta.cmId ?? 0, presetKey, tier, lobbyFilter,
     parfait, locks, customOpponents, useCustomOpponents,
@@ -430,6 +430,9 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
   }
 
   function handleSendCompToLab(ev: CmCompEval) {
+    // The finalist and Lab share the same validation schedule.
+    setRaces(ev.races);
+    labHistory.set(JSON.stringify([contextKey, ev.races, ev.vetIds, ev.styles]), ev);
     setSlots([
       { vetId: ev.vetIds[0], style: ev.styles[0] as 1 | 2 | 3 | 4 },
       { vetId: ev.vetIds[1], style: ev.styles[1] as 1 | 2 | 3 | 4 },
@@ -720,7 +723,9 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
               }}
             >
               <option value={200}>200</option>
+              <option value={300}>300</option>
               <option value={500}>500</option>
+              <option value={600}>600</option>
               <option value={1000}>1,000</option>
               <option value={2000}>2,000</option>
             </select>

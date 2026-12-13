@@ -2,6 +2,7 @@ import { fingerprint, runBatch, type RunSession } from "./optimizerSession";
 import type { Veteran } from "../types";
 import { runCmOptimize, type CmRunnerBackend, type VeteranLike } from "./cmOptimizer";
 import {
+  CM_VALIDATION_SEED,
   mergeCmCompEvals,
   type CmComp,
   type CmCompEval,
@@ -155,7 +156,7 @@ export async function runCmEvalLab(
   }
   throwIfAborted(signal);
   const totalRaces = Math.max(10, Math.min(5000, Math.round(req.races)));
-  const seedBase = req.seedBase ?? 230_000;
+  const seedBase = req.seedBase ?? CM_VALIDATION_SEED;
 
   const workers = await getSimWorkerPool(() => {
     onProgress?.({
