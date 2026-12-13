@@ -102,3 +102,33 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.compact {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.toTop { display: none; }
+
+@media (max-width: 1024px) {
+  .toTop {
+    display: grid;
+    place-items: center;
+    grid-column: 1 / -1;
+    color: #a8cbff;
+    min-height: 44px;
+  }
+  .focusLabel, .search, .count { color: #b5c3d6; }
+  .toolbarRow { align-items: start; }
+}
+
+@media (min-width: 680px) and (max-width: 1099px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
+  .wrap { padding-block: 0.5rem; }
+  .head { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; }
+}

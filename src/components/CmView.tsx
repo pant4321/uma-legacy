@@ -1,3 +1,4 @@
+import { useSmallScreen } from "../lib/useSmallScreen";
 import { fingerprint, forgetRun, readRun, ResultHistory, RunSession } from "../lib/optimizerSession";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseCustomOpponentJson, veteransToCustomOpponentTeam, type VeteranLike } from "../lib/cmOptimizer";
@@ -542,6 +543,42 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
     clearResults();
   }
 
+  const small = useSmallScreen();
+  const actions = (
+    <div className={styles.actionBtns}>
+      {running ? (
+        <button type="button" className={styles.ghostBtn} onClick={handleCancelRun}>
+          Cancel
+        </button>
+      ) : null}
+      {subTab === "optimizer" ? (
+        <button
+          type="button"
+          className={styles.runBtn}
+          disabled={!preset || sortedVeterans.length < 3 || running}
+          onClick={() => void handleRunOptimize()}
+        >
+          {running ? <span className={styles.spinner} aria-hidden="true" /> : null}
+          {running ? "Optimizing..." : "Optimize 3-Uma Team"}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={styles.runBtn}
+          disabled={!preset || !slots || running}
+          onClick={() => void handleRunLab()}
+        >
+          {running ? <span className={styles.spinner} aria-hidden="true" /> : null}
+          {running
+            ? "Simulating..."
+            : swapEnabled && swapConfig
+              ? `Compare A/B (${races.toLocaleString()})`
+              : `Evaluate Team (${races.toLocaleString()})`}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <section className={styles.wrap} aria-label="Champions Meeting Lab">
       <div className={styles.presetBar}>
@@ -588,12 +625,13 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
                 Using {activeCustomTeams.length} custom sparring team{activeCustomTeams.length === 1 ? "" : "s"}
               </span>
             ) : styleMix && styleMix.total > 0 ? (
-              <span className={styles.mixLine}>
+              <details key={String(small)} open={!small} className={styles.mixLine}>
+                <summary>Lobby breakdown</summary>
                 {preset.teams.length} teams · Runaway {fmtPct(styleMix.runaway, styleMix.total)} · Front{" "}
                 {fmtPct(styleMix.front, styleMix.total)} · Pace {fmtPct(styleMix.pace, styleMix.total)} · Late{" "}
                 {fmtPct(styleMix.late, styleMix.total)} · End {fmtPct(styleMix.end, styleMix.total)} · Debuff{" "}
                 {fmtPct(styleMix.debuffer, styleMix.total)}
-              </span>
+              </details>
             ) : null}
           </div>
         ) : null}
@@ -708,38 +746,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
           </button>
         </div>
 
-        <div className={styles.actionBtns}>
-          {running ? (
-            <button type="button" className={styles.ghostBtn} onClick={handleCancelRun}>
-              Cancel
-            </button>
-          ) : null}
-          {subTab === "optimizer" ? (
-            <button
-              type="button"
-              className={styles.runBtn}
-              disabled={!preset || sortedVeterans.length < 3 || running}
-              onClick={() => void handleRunOptimize()}
-            >
-              {running ? <span className={styles.spinner} aria-hidden="true" /> : null}
-              {running ? "Optimizing..." : "Optimize 3-Uma Team"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={styles.runBtn}
-              disabled={!preset || !slots || running}
-              onClick={() => void handleRunLab()}
-            >
-              {running ? <span className={styles.spinner} aria-hidden="true" /> : null}
-              {running
-                ? "Simulating..."
-                : swapEnabled && swapConfig
-                  ? `Compare A/B (${races.toLocaleString()})`
-                  : `Evaluate Team (${races.toLocaleString()})`}
-            </button>
-          )}
-        </div>
+        {!small && actions}
       </div>
 
       {customOpen ? (
@@ -776,6 +783,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
 
       {subTab === "optimizer" ? (
         <CmOptimizerPanel
+          actions={small && actions}
           lockOpen={lockOpen}
           locks={locks}
           onChangeLocks={(next) => { setLocks(next); clearResults(); }}
@@ -791,6 +799,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
         />
       ) : (
         <CmLabPanel
+          actions={small && actions}
           slots={slots}
           onUpdateSlot={updateSlot}
           swapEnabled={swapEnabled}

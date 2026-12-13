@@ -861,15 +861,7 @@ export function TeamTrialsView({ veterans, rosterKey, config, onConfigChange }: 
         </>
       ) : !simState.loading ? (
         <div className={styles.emptyCol}>
-          Pick your settings above, then click <strong>Optimize Team</strong> to find your best 15-Uma lineup.{" "}
-          <button
-            type="button"
-            className={styles.simBtn}
-            disabled={veterans.length === 0}
-            onClick={() => void executeOptimize()}
-          >
-            Optimize Team
-          </button>
+          Pick your settings above, then click <strong>Optimize Team</strong> to find your best 15-Uma lineup.
         </div>
       ) : null}
     </section>

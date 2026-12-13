@@ -24,3 +24,26 @@ textarea {
 a {
   color: inherit;
 }
+
+@media (max-width: 1024px) {
+  #root :is(button, summary, label:has(input[type="checkbox"]), select, textarea, input:not([type="file"], [type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+
+  #root :is(select, textarea, input:not([type="file"])) {
+    font-size: 16px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  #root summary {
+    cursor: pointer;
+    padding-block: 0.7rem;
+  }
+
+  #root input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+}

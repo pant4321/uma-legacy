@@ -328,9 +328,12 @@ export function FilterPanel({ filter, veterans, uqlDiagnostic, onChange, onClear
           >
             Reset
           </button>
-          <button type="button" className={styles.danger} onClick={onClearRoster}>
-            Clear loaded dump
-          </button>
+          <details className={styles.rosterMenu}>
+            <summary>Roster</summary>
+            <button type="button" className={styles.danger} onClick={onClearRoster}>
+              Clear loaded dump
+            </button>
+          </details>
         </div>
       </div>
 

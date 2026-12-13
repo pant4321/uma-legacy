@@ -34,6 +34,7 @@ function distAptKey(distM: number): { label: string; apt: (v: Veteran) => number
 }
 
 interface Props {
+  actions: React.ReactNode;
   lockOpen: boolean;
   locks: [LockDraft, LockDraft];
   onChangeLocks: (next: [LockDraft, LockDraft]) => void;
@@ -49,6 +50,7 @@ interface Props {
 }
 
 export function CmOptimizerPanel({
+  actions,
   lockOpen,
   locks,
   onChangeLocks,
@@ -166,6 +168,7 @@ export function CmOptimizerPanel({
         </div>
       ) : null}
 
+      {actions}
       {running && optProgress ? (
         <div className={styles.progressBox}>
           <div className={styles.progressRow}>

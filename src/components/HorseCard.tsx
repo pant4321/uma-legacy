@@ -11,6 +11,7 @@ import { UmaIcon } from "./UmaIcon";
 import styles from "./HorseCard.module.css";
 
 type Props = {
+  compact?: boolean;
   veteran: Veteran;
   focus: SparkFocus;
   matchedKeys: Set<string>;
@@ -110,7 +111,7 @@ function SparkBoard({
   );
 }
 
-export function HorseCard({ veteran, focus, matchedKeys, affinity, priority, onFocus }: Props) {
+export function HorseCard({ compact, veteran, focus, matchedKeys, affinity, priority, onFocus }: Props) {
   const [open, setOpen] = useState(false);
   const parents = parentsOf(veteran);
   const scenario = scenarioName(veteran.scenarioId);
@@ -118,8 +119,8 @@ export function HorseCard({ veteran, focus, matchedKeys, affinity, priority, onF
 
   return (
     <article className={`${styles.card} ${open ? styles.open : ""}`}>
-      <button type="button" className={styles.main} onClick={() => setOpen((value) => !value)}>
-        <UmaIcon cardId={veteran.cardId} name={veteran.name} size="lg" />
+      <button type="button" aria-expanded={open} className={styles.main} onClick={() => setOpen((value) => !value)}>
+        <UmaIcon cardId={veteran.cardId} name={veteran.name} size={compact && !open ? "sm" : "lg"} />
         <div className={styles.meta}>
           <div className={styles.titleRow}>
             <h3>{veteran.name}</h3>
@@ -173,40 +174,44 @@ export function HorseCard({ veteran, focus, matchedKeys, affinity, priority, onF
           </p>
         </div>
       </button>
-      <SparkBoard
-        veteran={veteran}
-        focus={focus}
-        matchedKeys={matchedKeys}
-        affinityPoints={affinity?.total ?? 0}
-      />
-      <div className={styles.parents}>
-        {parents.gp1 ? (
-          <button
-            type="button"
-            className={`${styles.parent} ${focus === "gp1" ? styles.parentOn : ""}`}
-            onClick={() => onFocus("gp1")}
-          >
-            <UmaIcon cardId={parents.gp1.cardId} name={parents.gp1.name} size="sm" />
-            <span>
-              <span className={styles.parentLabel}>GP 1</span>
-              {parents.gp1.name}
-            </span>
-          </button>
-        ) : null}
-        {parents.gp2 ? (
-          <button
-            type="button"
-            className={`${styles.parent} ${focus === "gp2" ? styles.parentOn : ""}`}
-            onClick={() => onFocus("gp2")}
-          >
-            <UmaIcon cardId={parents.gp2.cardId} name={parents.gp2.name} size="sm" />
-            <span>
-              <span className={styles.parentLabel}>GP 2</span>
-              {parents.gp2.name}
-            </span>
-          </button>
-        ) : null}
-      </div>
+      {(!compact || open) && (
+        <>
+          <SparkBoard
+            veteran={veteran}
+            focus={focus}
+            matchedKeys={matchedKeys}
+            affinityPoints={affinity?.total ?? 0}
+          />
+          <div className={styles.parents}>
+            {parents.gp1 ? (
+              <button
+                type="button"
+                className={`${styles.parent} ${focus === "gp1" ? styles.parentOn : ""}`}
+                onClick={() => onFocus("gp1")}
+              >
+                <UmaIcon cardId={parents.gp1.cardId} name={parents.gp1.name} size="sm" />
+                <span>
+                  <span className={styles.parentLabel}>GP 1</span>
+                  {parents.gp1.name}
+                </span>
+              </button>
+            ) : null}
+            {parents.gp2 ? (
+              <button
+                type="button"
+                className={`${styles.parent} ${focus === "gp2" ? styles.parentOn : ""}`}
+                onClick={() => onFocus("gp2")}
+              >
+                <UmaIcon cardId={parents.gp2.cardId} name={parents.gp2.name} size="sm" />
+                <span>
+                  <span className={styles.parentLabel}>GP 2</span>
+                  {parents.gp2.name}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </>
+      )}
       {open ? (
         <div className={styles.details}>
           <p className={styles.apt}>

@@ -788,3 +788,42 @@
 .detailsBox[open] .detailsSummary {
   margin-bottom: 0.5rem;
 }
+
+@media (max-width: 1024px) {
+  .controls { gap: 0.6rem 0.9rem; }
+  .controlGroup { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .seg { max-width: 100%; }
+  .segBtn { flex: 1 1 auto; padding-inline: 0.5rem; }
+  .segOn { background: #28528d; color: white; box-shadow: inset 0 -3px #85baff; }
+  .label { color: #b5c3d6; }
+}
+
+@media (max-width: 600px) {
+  .wrap { padding: 0.75rem; gap: 0.75rem; }
+  .controls { padding: 0.7rem; }
+  .controlGroup, .seg { width: 100%; }
+}
+
+.mixLine summary { display: none; }
+
+@media (max-width: 1024px) {
+  .mixLine summary { display: list-item; color: #a8cbff; font-size: 0.88rem; }
+  .presetTitleRow, .lockItem, .swapBody { min-width: 0; max-width: 100%; }
+  .actionBtns { flex-wrap: wrap; }
+  .lockRow { grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); }
+  .sectionHint, .smallLabel, .presetMeta { color: #b5c3d6; }
+  .ghostBtnActive { background: #244873; border-color: #85baff; }
+}
+
+@media (max-width: 600px) {
+  .actionBtns, .toggleRow, .swapBody .controlGroup { width: 100%; }
+  .runBtn, .toggleRow button { flex: 1; justify-content: center; }
+  .swapBody select, .lockItem select { width: 100%; }
+  .sectionBox { padding: 0.7rem; }
+}
+
+@media (max-width: 1024px) {
+  .styleRow .seg { flex-wrap: wrap; }
+  .styleRow .segBtn { min-width: 44px; }
+  .slotGrid { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+}

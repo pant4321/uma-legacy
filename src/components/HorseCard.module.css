@@ -291,3 +291,9 @@
   border-radius: 6px;
   padding: 0.15rem 0.4rem;
 }
+
+@media (max-width: 1024px) {
+  .titleRow, .parents { flex-wrap: wrap; }
+  .main { padding: 0.65rem; gap: 0.6rem; }
+  .subtitle, .groupLabel { color: #b5c3d6; }
+}

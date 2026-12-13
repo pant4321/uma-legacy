@@ -132,3 +132,7 @@
   font: inherit;
   font-size: 0.85rem;
 }
+
+@media (max-width: 600px) {
+  .urlRow, .actions { flex-direction: column; }
+}

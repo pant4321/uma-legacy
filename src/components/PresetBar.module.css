@@ -101,3 +101,8 @@
 .error {
   color: #f0a3a3;
 }
+
+@media (max-width: 600px) {
+  .saveRow input[type="text"] { flex-basis: 100%; }
+  .saveRow button { flex: 1; }
+}

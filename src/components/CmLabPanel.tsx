@@ -17,6 +17,7 @@ import { UmaIcon } from "./UmaIcon";
 import styles from "./CmView.module.css";
 
 interface Props {
+  actions: React.ReactNode;
   slots: [SlotConfig, SlotConfig, SlotConfig] | null;
   onUpdateSlot: (idx: 0 | 1 | 2, patch: Partial<SlotConfig>) => void;
   swapEnabled: boolean;
@@ -36,6 +37,7 @@ interface Props {
 }
 
 export function CmLabPanel({
+  actions,
   slots,
   onUpdateSlot,
   swapEnabled,
@@ -211,6 +213,7 @@ export function CmLabPanel({
         </>
       )}
 
+      {actions}
       {running && labProgress ? (
         <div className={styles.progressBox}>
           <div className={styles.progressRow}>

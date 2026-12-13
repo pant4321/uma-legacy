@@ -7,6 +7,7 @@ import { clearRunHistories, forgetRun } from "./lib/optimizerSession";
 
 const { optimize, cm, score, lab } = vi.hoisted(() => ({ optimize: vi.fn(), cm: vi.fn(), score: vi.fn(), lab: vi.fn() }));
 vi.mock("./lib/storage", () => ({
+  loadPresets: async () => [],
   saveRoster: async () => {},
   loadRoster: async () => [1, 2, 3, 4].map(id => ({
     id, charaId: id, cardId: id, rankScore: 15000, name: "Runner " + id, title: "",
@@ -169,4 +170,28 @@ it("only simulates the missing CM Lab team and respects changes in race count", 
   await click("Evaluate Team");
   expect(lab).toHaveBeenCalledTimes(3);
   expect(lab.mock.calls[2][0].races).toBe(200);
+});
+
+it("places a single mobile run action after the CM settings and starts with filters closed", async () => {
+  const screen = await import("./lib/useSmallScreen");
+  const small = vi.spyOn(screen, "useSmallScreen").mockReturnValue(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  try {
+    await mount();
+    const labels = () => Array.from(el.querySelectorAll("button"), button => button.textContent);
+    expect(labels().filter(text => text === "Optimize Team")).toHaveLength(1);
+    await click("Legacy Search");
+    await click("Show filters");
+    await click("Hide filters");
+    await click("Champions Meeting");
+    await click("Lock Umas");
+    const buttons = labels();
+    expect(buttons.filter(text => text === "Optimize 3-Uma Team")).toHaveLength(1);
+    expect(el.textContent).toContain("Lock Slot 2");
+    expect(el.textContent!.indexOf("Optimize 3-Uma Team")).toBeGreaterThan(el.textContent!.indexOf("Lock Slot 2"));
+    await click("Ace A/B Lab");
+    expect(labels().filter(text => text?.includes("Evaluate Team"))).toHaveLength(1);
+  } finally {
+    small.mockRestore();
+  }
 });

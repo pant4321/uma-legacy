@@ -1,3 +1,5 @@
+import { DonateButton } from "./components/DonateButton";
+import { useSmallScreen } from "./lib/useSmallScreen";
 import { clearRunHistories, forgetRun, rosterFingerprint } from "./lib/optimizerSession";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloudAccountBar, DEFAULT_CLOUD_API_ORIGIN } from "./components/CloudAccountBar";
@@ -56,7 +58,9 @@ export default function App() {
   const [focus, setFocus] = useState<SparkFocus>("all");
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(true);
+  const small = useSmallScreen();
+  const [menuOpen, setMenuOpen] = useState<boolean | null>(null);
+  const filtersVisible = menuOpen ?? !small;
   const [sampleLoading, setSampleLoading] = useState(false);
   const [syncUrl, setSyncUrl] = useState<string | null>(
     () => initialUrlParams.dataUrl ?? loadSavedDataUrl(),
@@ -194,6 +198,7 @@ export default function App() {
       <a href="./privacy.html">Privacy Policy</a>
       <a href="./terms.html">Terms of Service</a>
       <a href="mailto:pantplays@gmail.com">Contact</a>
+      <DonateButton />
     </footer>
   );
 
@@ -218,7 +223,7 @@ export default function App() {
   const matchedKeys = evaluation?.matchedKeys ?? new Set<string>();
 
   return (
-    <div className={styles.shell}>
+    <div id="top" className={styles.shell}>
       <header className={styles.bar}>
         <div className={styles.brandRow}>
           <div>
@@ -233,8 +238,10 @@ export default function App() {
               aria-selected={activeTab === "legacy"}
               className={`${styles.navTab} ${activeTab === "legacy" ? styles.navTabOn : ""}`}
               onClick={() => switchTab("legacy")}
+              aria-label="Legacy Search"
             >
-              Legacy Search
+              <span className={styles.longLabel}>Legacy Search</span>
+              <span className={styles.shortLabel}>Search</span>
             </button>
             <button
               type="button"
@@ -242,8 +249,10 @@ export default function App() {
               aria-selected={activeTab === "tt"}
               className={`${styles.navTab} ${activeTab === "tt" ? styles.navTabOn : ""}`}
               onClick={() => switchTab("tt")}
+              aria-label="Team Trials"
             >
-              Team Trials
+              <span className={styles.longLabel}>Team Trials</span>
+              <span className={styles.shortLabel}>TT</span>
             </button>
             <button
               type="button"
@@ -251,8 +260,10 @@ export default function App() {
               aria-selected={activeTab === "cm"}
               className={`${styles.navTab} ${activeTab === "cm" ? styles.navTabOn : ""}`}
               onClick={() => switchTab("cm")}
+              aria-label="Champions Meeting"
             >
-              Champions Meeting
+              <span className={styles.longLabel}>Champions Meeting</span>
+              <span className={styles.shortLabel}>CM</span>
             </button>
           </nav>
         </div>
@@ -264,8 +275,8 @@ export default function App() {
             veterans={veterans}
           />
           {activeTab === "legacy" ? (
-            <button type="button" className={styles.menuBtn} onClick={() => setMenuOpen((v) => !v)}>
-              {menuOpen ? "Hide filters" : "Show filters"}
+            <button type="button" aria-expanded={filtersVisible} className={styles.menuBtn} onClick={() => setMenuOpen(!filtersVisible)}>
+              {filtersVisible ? "Hide filters" : "Show filters"}
             </button>
           ) : null}
         </div>
@@ -293,7 +304,7 @@ export default function App() {
       )}
       {activeTab === "legacy" && (
         <>
-          {menuOpen ? (
+          {filtersVisible ? (
             <FilterPanel
               filter={filter}
               veterans={veterans}

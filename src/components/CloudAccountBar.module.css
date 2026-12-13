@@ -124,3 +124,8 @@
   word-break: break-all;
   color: #93dfb0;
 }
+
+@media (max-width: 1024px) {
+  .wrap { position: static; }
+  .popover { inset: auto 0.75rem auto auto; margin-top: 0.5rem; max-width: calc(100% - 1.5rem); }
+}

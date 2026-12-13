@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { AffinityTargetLike } from "../lib/affinity";
 import type { EvaluatedVeteran } from "../lib/filter";
 import { findBestPairs } from "../lib/pairs";
@@ -41,6 +41,7 @@ export function HorseGrid({
   onSort,
   onFocus,
 }: Props) {
+  const [compact, setCompact] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const [view, setView] = useState<"single" | "pairs">("single");
   const sentinel = useRef<HTMLDivElement>(null);
@@ -146,6 +147,10 @@ export function HorseGrid({
           <div className={styles.focusRow}>
             <p className={styles.focusLabel}>Show sparks</p>
             <FocusTabs value={focus} onChange={onFocus} />
+            <label className={styles.compact}>
+              <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
+              Compact cards
+            </label>
           </div>
         ) : null}
       </div>
@@ -156,16 +161,21 @@ export function HorseGrid({
         <p className={styles.empty}>No veterans match those filters.</p>
       ) : (
         <div className={styles.grid}>
-          {visible.map((row) => (
-            <HorseCard
-              key={row.veteran.id}
-              veteran={row.veteran}
-              focus={focus}
-              matchedKeys={matchedKeys}
-              affinity={row.affinity}
-              priority={row.priority}
-              onFocus={onFocus}
-            />
+          {visible.map((row, index) => (
+            <Fragment key={row.veteran.id}>
+              <HorseCard
+                compact={compact}
+                veteran={row.veteran}
+                focus={focus}
+                matchedKeys={matchedKeys}
+                affinity={row.affinity}
+                priority={row.priority}
+                onFocus={onFocus}
+              />
+              {(index + 1) % 10 === 0 || index === visible.length - 1 ? (
+                <a href="#top" className={styles.toTop}>Back to top ↑</a>
+              ) : null}
+            </Fragment>
           ))}
         </div>
       )}

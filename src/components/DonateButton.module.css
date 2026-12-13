@@ -37,3 +37,7 @@
   font-size: 0.9rem;
   line-height: 1;
 }
+
+@media (max-width: 1024px) {
+  .link { position: static; box-shadow: none; }
+}

@@ -359,3 +359,17 @@
   cursor: pointer;
   padding: 0 0.2rem;
 }
+
+.rosterMenu summary {
+  color: #c1cee0;
+  cursor: pointer;
+  font-size: 0.82rem;
+  padding: 0.4rem;
+}
+
+@media (max-width: 700px) {
+  .top { flex-direction: column; gap: 0.5rem; }
+  .actions { flex-wrap: wrap; align-items: start; }
+  .panel :is(.column, .columns, .actions, .top, label) { min-width: 0; }
+  .lead, .columnHead p { color: #b5c3d6; }
+}

@@ -21,3 +21,7 @@
   color: #f3d27a;
   font-weight: 650;
 }
+
+@media (max-width: 1024px) {
+  .tabs { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+}

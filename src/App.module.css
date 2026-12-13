@@ -103,3 +103,19 @@
 .footer a:hover {
   text-decoration: underline;
 }
+
+.shortLabel { display: none; }
+
+@media (max-width: 1024px) {
+  .barActions, .brandRow { flex-wrap: wrap; gap: 0.5rem; }
+  .navTabOn { background: #28528d; }
+  .footer a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@media (max-width: 600px), (max-height: 500px) and (max-width: 1024px) {
+  .bar { gap: 0.5rem; padding: 0.5rem 0.75rem; }
+  .longLabel { display: none; }
+  .shortLabel { display: inline; }
+  .brandRow { flex: 1 1 290px; justify-content: space-between; }
+  .navTab { min-width: 46px; padding-inline: 0.6rem; }
+}
