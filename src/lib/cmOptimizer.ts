@@ -157,49 +157,36 @@ export function generateCmCandidateComps(
 
   scored.sort((a, b) => b.prior - a.prior);
   if (!scored.length && locked.length) throw new Error("No valid CM trio fits the locked slots.");
-  // Reserve up to three entries per role mix, then fill by score.
   const selected = new Set<typeof scored[number]>();
-  for (let pass = 0; pass < 3; pass++) {
-    const strategies = new Set<string>();
-    for (const entry of scored) {
-      if (selected.has(entry) || strategies.has(entry.strategy)) continue;
-      strategies.add(entry.strategy);
-      selected.add(entry);
+  function rotate(groups: (typeof scored)[], target: number) {
+    for (let i = 0; selected.size < target && groups.some(g => i < g.length); i++) {
+      for (const group of groups) if (group[i] && selected.size < target) selected.add(group[i]);
     }
   }
-  // Give each top build the strongest available teammates. Then rotate
-  // between ace counts so raw debuff points cannot consume the entire budget.
-  for (const ace of bestBuilds) {
-    const entry = scored.find(e => e.aceIds.includes(ace.vetId));
-    if (entry) selected.add(entry);
-  }
-  // Cover distinct debuffer pairings before spending more of the one-ace
-  // budget on repeat builds of the same pair. Alternate between leading aces.
-  const debuffers = new Map(supports.filter(s => s.role === "debuffer").map(s => [s.vetId, s.charaId]));
-  const pairs = new Map<string, typeof scored>();
-  for (const entry of scored) {
-    if (entry.aceIds.length !== 1) continue;
-    const ids = entry.comp.vetIds.filter(id => debuffers.has(id) && id !== entry.aceIds[0]);
-    if (ids.length !== 2) continue;
-    const key = ids.map(id => debuffers.get(id)).sort().join(",");
-    const options = pairs.get(key) ?? [];
-    if (!options.some(e => e.aceIds[0] === entry.aceIds[0])) options.push(entry);
-    pairs.set(key, options);
-  }
-  const pairBudget = Math.floor(maxComps / 4);
-  let covered = 0;
-  for (let i = 0; i < bestBuilds.length && covered < pairBudget; i++) {
-    for (const options of pairs.values()) {
-      if (options[i]) {
-        selected.add(options[i]);
-        if (++covered >= pairBudget) break;
-      }
-    }
-  }
+
+  // 40 matched comparisons. Rotate distinct support pairs before repeat builds.
+  const chars = new Map(supports.map(s => [s.vetId, s.charaId]));
+  const matched = bestBuilds.map((ace, index) => {
+    const seen = new Set<string>();
+    const options = scored.filter(e => {
+      if (e.aceIds.length !== 1 || e.aceIds[0] !== ace.vetId) return false;
+      const key = e.comp.vetIds.filter(id => id !== ace.vetId).map(id => chars.get(id)).sort().join();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    // Always test the strongest pair, stagger the rest across builds.
+    const rest = options.splice(1);
+    const offset = Math.floor(index / 2) % Math.max(1, rest.length);
+    return options.concat(rest.slice(offset), rest.slice(0, offset));
+  });
+  rotate(matched, Math.floor(maxComps / 2));
+  // 24 strongest remaining teams, comparing priors within each role family.
   const families = [3, 2, 1, 0].map(n => scored.filter(e => e.aceIds.length === n && !selected.has(e)));
-  for (let i = 0; selected.size < maxComps && selected.size < scored.length; i++) {
-    for (const family of families) if (family[i]) selected.add(family[i]);
-  }
+  rotate(families, Math.floor(maxComps * 0.8));
+  // 16 exploration places, including less common helper strategies.
+  const mixes = [...new Set(scored.map(e => e.strategy))].sort((a,b) => b.split("ace").length - a.split("ace").length);
+  rotate(mixes.map(m => scored.filter(e => e.strategy === m && !selected.has(e))), maxComps);
   return [...selected].slice(0, maxComps).sort((a, b) => b.prior - a.prior).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
 }
 
@@ -314,6 +301,38 @@ export interface CmRunnerBackend {
 }
 
 // Successive halving with common random numbers and equal samples within each round.
+export function screeningPlan(veterans: VeteranLike[], label: string, locked: CmLockedSlot[]) {
+  const meters = Number(label.replaceAll(",", "").match(/(\d+)\s*m\b/i)?.[1]);
+  const surface = /turf/i.test(label) ? "turf" : /dirt/i.test(label) ? "dirt" : undefined;
+  const distance = meters <= 1400 ? "short" : meters <= 1800 ? "mile" : meters <= 2400 ? "middle" : "long";
+  const fixed = new Set(locked.map(l => l.vetId));
+  const eligible = new Set<number>();
+  const keep = new Set(fixed);
+  const groups = new Map<string, VeteranLike[]>();
+  const priority = new Map<number, number>();
+  if (meters && surface) for (const v of veterans) {
+    const a = v.aptitudes;
+    const styles = [a.nige, a.senko, a.sashi, a.oikomi];
+    const best = Math.max(...styles);
+    if (!fixed.has(v.id) && (a[surface] < 4 || a[distance] < 4 || best < 5)) continue;
+    eligible.add(v.id);
+    // Only break simulation ties. Favor distance S, then course fit and rating.
+    priority.set(v.id, Number(a[distance] >= 8) * 1e6 + (a[distance] + a[surface] + best) * 1000 + v.rankScore);
+    if (a[distance] >= 8) keep.add(v.id);
+    const key = v.cardId + "/" + styles.indexOf(best);
+    const group = groups.get(key) ?? [];
+    group.push(v);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => b.rankScore - a.rankScore);
+    for (const v of group.slice(0, 2)) keep.add(v.id);
+  }
+  // Small pools get extra styles from WASM up to 72 pairs.
+  const prune = eligible.size > 72 && keep.size < eligible.size;
+  return { eligible, keep, priority, prune };
+}
+
 export async function runCmOptimize(
   backend: CmRunnerBackend,
   veterans: VeteranLike[],
@@ -331,34 +350,37 @@ export async function runCmOptimize(
     if (signal?.aborted) throw new DOMException('CM optimization cancelled', 'AbortError');
   };
 
-  onProgress?.({
-    stage: 'screening',
-    label: `Screening candidates · ${cmScreen} races per build and style`,
-    completedUnits: 0,
-    totalUnits: 1,
-    candidateCount: veterans.length,
-  });
-
   const seedBases = [500_000, 610_000, 620_000, CM_VALIDATION_SEED];
-  const screen = await backend.screenCandidates(
-    veterans,
-    preset,
-    {
-      tier: baseOpts.tier,
-      lobbyFilter: baseOpts.lobbyFilter,
-      parfait: baseOpts.parfait,
-      screenSeeds: cmScreen,
-      seedBase: seedBases[0],
-      maxAces: 72,
-      maxSupports: 8,
-      customOpponents: baseOpts.customOpponents,
-    },
-    locked,
-  );
+  const plan = screeningPlan(veterans, preset.meta.courseLabel ?? "", locked);
+  const options = { ...baseOpts, seedBase: seedBases[0], maxAces: Math.max(72, veterans.length), maxSupports: 8 };
+  let roster = veterans;
+  let screenSeeds: number = cmScreen;
+  if (plan.prune) {
+    // An empty pair shard runs the full support/helper scan without any races.
+    const end = Math.max(72, veterans.length);
+    const scan = await backend.screenCandidates(veterans, preset, {
+      ...options, screenSeeds: 4, pairShard: [end, end + 1],
+    }, locked);
+    checkAbort();
+    for (const support of scan.supports) plan.keep.add(support.vetId);
+    roster = veterans.filter(v => plan.keep.has(v.id));
+    const count = roster.filter(v => plan.eligible.has(v.id)).length;
+    screenSeeds = Math.floor(cmScreen * plan.eligible.size / Math.max(72, count));
+  }
+  onProgress?.({
+    stage: 'screening', label: `Screening candidates · ${screenSeeds} races per build and style`,
+    completedUnits: 0, totalUnits: 1, candidateCount: roster.length,
+  });
+  const screen = await backend.screenCandidates(roster, preset, { ...options, screenSeeds }, locked);
   checkAbort();
+  screen.totalVeterans = veterans.length;
+  screen.aces = [...screen.aces].sort((a,b) =>
+    Number(b.locked) - Number(a.locked) || b.score - a.score || b.soloHpRate - a.soloHpRate ||
+    (plan.priority.get(b.vetId) ?? 0) - (plan.priority.get(a.vetId) ?? 0) || a.vetId - b.vetId
+  ).slice(0, 72);
 
   const measured = optimizerBudget(workers, {
-    races: screen.screenedPairs * cmScreen,
+    races: screen.screenedPairs * screenSeeds,
     elapsedMs: performance.now() - t0,
   });
   const [first, second, final] = (session?.remember("budget", measured) ?? measured).cmRounds;
@@ -467,7 +489,7 @@ export async function runCmOptimize(
     trace: {
       snapshot: preset.meta.snapshotId, tier: baseOpts.tier, lobby: baseOpts.lobbyFilter,
       parfait: baseOpts.parfait, customTeams: baseOpts.customOpponents?.length ?? 0,
-      locked, screenSeeds: cmScreen, seedBases,
+      locked, screenSeeds, seedBases,
       teams: rankedFirst.map(e => ({
         ...byId.get(e.id)!,
         source: initial.has(e.id) ? "initial" : "refinement",

@@ -95,6 +95,7 @@ export interface CmEvalOptions {
 }
 
 export interface CmScreenOptions {
+  pairShard?: [number, number];
   tier: CmTier;
   lobbyFilter: CmLobbyFilter;
   parfait: boolean;
