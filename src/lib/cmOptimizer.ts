@@ -156,11 +156,28 @@ export function generateCmCandidateComps(
   }
 
   scored.sort((a, b) => b.prior - a.prior);
+  if (maxComps >= scored.length && scored.length) return scored.map(e => e.comp);
   if (!scored.length && locked.length) throw new Error("No valid CM trio fits the locked slots.");
   const selected = new Set<typeof scored[number]>();
-  function rotate(groups: (typeof scored)[], target: number) {
+  const exposure = new Map<number, number>();
+  function rotate(groups: (typeof scored)[], target: number, balance = false) {
+    const uses = (entry: typeof scored[number]) =>
+      Math.max(0, ...entry.aceIds.map(id => exposure.get(id) ?? 0));
     for (let i = 0; selected.size < target && groups.some(g => i < g.length); i++) {
-      for (const group of groups) if (group[i] && selected.size < target) selected.add(group[i]);
+      for (const group of groups) {
+        if (!group[i] || selected.size >= target) continue;
+        // Keep prior order within the least-exposed set, including multi-ace teams.
+        if (balance) {
+          let best = i;
+          for (let j = i + 1; j < group.length; j++) {
+            if (uses(group[j]) < uses(group[best])) best = j;
+          }
+          group.splice(i, 0, ...group.splice(best, 1));
+        }
+        const entry = group[i];
+        selected.add(entry);
+        for (const id of entry.aceIds) exposure.set(id, (exposure.get(id) ?? 0) + 1);
+      }
     }
   }
 
@@ -183,10 +200,10 @@ export function generateCmCandidateComps(
   rotate(matched, Math.floor(maxComps / 2));
   // 24 strongest remaining teams, comparing priors within each role family.
   const families = [3, 2, 1, 0].map(n => scored.filter(e => e.aceIds.length === n && !selected.has(e)));
-  rotate(families, Math.floor(maxComps * 0.8));
+  rotate(families, Math.floor(maxComps * 0.8), true);
   // 16 exploration places, including less common helper strategies.
   const mixes = [...new Set(scored.map(e => e.strategy))].sort((a,b) => b.split("ace").length - a.split("ace").length);
-  rotate(mixes.map(m => scored.filter(e => e.strategy === m && !selected.has(e))), maxComps);
+  rotate(mixes.map(m => scored.filter(e => e.strategy === m && !selected.has(e))), maxComps, true);
   return [...selected].slice(0, maxComps).sort((a, b) => b.prior - a.prior).map((x, idx) => ({ ...x.comp, id: `c_${idx}` }));
 }
 

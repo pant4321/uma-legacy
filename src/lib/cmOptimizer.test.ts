@@ -126,7 +126,10 @@ it("keeps two builds per costume and style plus distance S and locks", () => {
 it("gives all ten leading builds four matched comparisons", () => {
   const aces = Array.from({length: 10}, (_, i) => candidate(i + 1));
   const supports = [20,21,22,23].map(id => candidate(id, id, "debuffer"));
+  aces[0].score = 100;
   const teams = generateCmCandidateComps(screen(aces, supports));
+  const exposure = aces.map(a => teams.filter(t => t.vetIds.includes(a.vetId)).length);
+  expect(Math.max(...exposure) - Math.min(...exposure)).toBeLessThanOrEqual(3);
   for (const a of aces) {
     expect(teams.filter(t => t.vetIds[0] === a.vetId && t.vetIds[1] >= 20).length).toBeGreaterThanOrEqual(4);
   }
