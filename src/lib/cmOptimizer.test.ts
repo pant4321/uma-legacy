@@ -190,3 +190,20 @@ it("groups reordered teammates and rewards standout style trials", () => {
   expect(trio(a)).toBe(trio({...b,vetIds:[3,1,2]}));
   expect(styleScore([a,b])).toBeCloseTo(0.35);
 });
+
+it("deduplicates style variants of the same trio when picking finalists", () => {
+  const make = (id: string, vetIds: [number, number, number], styles: [1|2|3|4, 1|2|3|4, 1|2|3|4], teamWins: number) =>
+    ({ id, vetIds, styles, teamWins, races: 160 } as CmCompEval);
+  const ranked = [
+    make("g1", [1, 2, 3], [2, 3, 4], 62),
+    make("g2", [1, 2, 3], [2, 3, 3], 61),
+    make("g3", [1, 2, 3], [2, 4, 4], 60),
+    make("g4", [1, 2, 3], [2, 4, 3], 59),
+    make("t2", [1, 2, 4], [2, 3, 3], 55),
+    make("t3", [1, 5, 3], [2, 1, 4], 54),
+    make("t4", [6, 2, 3], [2, 3, 4], 53),
+    make("t5", [7, 2, 3], [2, 3, 4], 52),
+  ];
+  const picked = finalists(ranked);
+  expect(picked.map(e => e.id)).toEqual(["g1", "t2", "t3", "t4", "t5"]);
+});

@@ -303,12 +303,26 @@ export function promoteTeams(ranked: CmCompEval[], limit: number) {
 // A hard top-five cut can separate teams by just one win. Allow up to
 // twice the usual final-round work for teams within one standard error
 // of fifth place. This is a search heuristic, not a significance test.
+export function bestStylePerTrio(ranked: CmCompEval[]): CmCompEval[] {
+  const seen = new Set<string>();
+  const unique: CmCompEval[] = [];
+  for (let i = 0; i < ranked.length; i++) {
+    const e = ranked[i];
+    const key = e.vetIds ? trio(e) : String(i);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(e);
+  }
+  return unique;
+}
+
 export function finalists(ranked: CmCompEval[]) {
-  if (ranked.length <= 5) return ranked;
-  const cutoff = ranked[4];
+  const unique = bestStylePerTrio(ranked);
+  if (unique.length <= 5) return unique;
+  const cutoff = unique[4];
   const p = cutoff.teamWins / cutoff.races;
   const slack = Math.sqrt(cutoff.races * p * (1 - p));
-  return ranked.slice(0, 10).filter(e => e.teamWins >= cutoff.teamWins - slack);
+  return unique.slice(0, 10).filter(e => e.teamWins >= cutoff.teamWins - slack);
 }
 
 export interface CmRunnerBackend {
@@ -585,7 +599,21 @@ export async function runCmOptimize(
         rounds: rounds.flatMap(round => round.has(e.id) ? [round.get(e.id)!] : []),
       })),
     },
-    topComps: r3,
+    topComps: bestStylePerTrio(r3).map(comp => {
+      const key = trio(comp);
+      const styleKey = (e: CmCompEval) => e.vetIds.map((id, i) => `${id}:${e.styles[i]}`).sort().join(",");
+      const mainStyleKey = styleKey(comp);
+      const altStyles = r2
+        .filter(e => trio(e) === key && styleKey(e) !== mainStyleKey)
+        .slice(0, 2)
+        .map(e => {
+          // Align alt style order to match comp.vetIds order for clean UI display.
+          const byVet = new Map(e.vetIds.map((id, i) => [id, e.styles[i]]));
+          const aligned = comp.vetIds.map(id => byVet.get(id) ?? 2) as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
+          return { styles: aligned, teamWins: e.teamWins, races: e.races };
+        });
+      return altStyles.length ? { ...comp, altStyles } : comp;
+    }),
     totalCompsTested: rankedFirst.length,
     elapsedMs: performance.now() - t0,
   };

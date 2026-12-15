@@ -152,6 +152,12 @@ export interface CmCompEval {
   winsByArchetype: Record<string, ArchetypeBreakdown>;
   filteredPoolSize: number;
   lowSampleWarning: boolean;
+  /** Runner-up style combinations for the same 3-Uma trio from earlier rounds (UI summary only). */
+  altStyles?: Array<{
+    styles: [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
+    teamWins: number;
+    races: number;
+  }>;
 }
 
 export interface CmOptimizeProgress {

@@ -850,3 +850,9 @@
   padding-block: 0.75rem;
   line-height: 1.6;
 }
+
+.altStylesLine {
+  margin-top: 0.45rem;
+  font-size: 0.74rem;
+  color: #8ea2bd;
+}

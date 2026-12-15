@@ -393,6 +393,15 @@ export function CmOptimizerPanel({
                       );
                     })}
                   </div>
+
+                  {comp.altStyles && comp.altStyles.length > 0 ? (
+                    <div className={styles.altStylesLine}>
+                      Other tested styles (R2):{" "}
+                      {comp.altStyles
+                        .map((alt) => `${alt.styles.map((s) => STYLE_LABELS[s as StyleNum]).join("/")} (${fmtPct(alt.teamWins, alt.races)})`)
+                        .join(" · ")}
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
