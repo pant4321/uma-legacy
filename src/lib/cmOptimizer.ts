@@ -336,10 +336,13 @@ export function screeningPlan(veterans: VeteranLike[], label: string, locked: Cm
     // Only break simulation ties. Favor distance S, then course fit and rating.
     priority.set(v.id, Number(a[distance] >= 8) * 1e6 + (a[distance] + a[surface] + best) * 1000 + v.rankScore);
     if (a[distance] >= 8) keep.add(v.id);
-    const key = v.cardId + "/" + styles.indexOf(best);
-    const group = groups.get(key) ?? [];
-    group.push(v);
-    groups.set(key, group);
+    styles.forEach((apt, index) => {
+      if (apt !== best) return;
+      const key = v.cardId + "/" + index;
+      const group = groups.get(key) ?? [];
+      group.push(v);
+      groups.set(key, group);
+    });
   }
   for (const group of groups.values()) {
     group.sort((a, b) => b.rankScore - a.rankScore);
