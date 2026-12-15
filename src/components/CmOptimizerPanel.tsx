@@ -272,6 +272,13 @@ export function CmOptimizerPanel({
               const margin = cmGapMargin95(comp.races, optResult.topComps.length);
               const ci = wilsonCI95(comp.teamWins, comp.races);
               const allExpanded = comp.vetIds.every((vid) => expandedKeys[`${comp.id}:${vid}`]);
+              const memberOrder = [0, 1, 2].sort(
+                (a, b) =>
+                  comp.memberWins[b] - comp.memberWins[a] ||
+                  comp.memberTop3[b] - comp.memberTop3[a] ||
+                  (vetById.get(comp.vetIds[b])?.rankScore ?? 0) -
+                    (vetById.get(comp.vetIds[a])?.rankScore ?? 0),
+              );
               return (
                 <div key={comp.id} className={styles.compCard}>
                   <div className={styles.compCardTop}>
@@ -308,7 +315,8 @@ export function CmOptimizerPanel({
                   </div>
 
                   <div className={styles.compMembers}>
-                    {comp.vetIds.map((vid, uIdx) => {
+                    {memberOrder.map((uIdx) => {
+                      const vid = comp.vetIds[uIdx];
                       const v = vetById.get(vid);
                       const st = comp.styles[uIdx] as StyleNum;
                       const mKey = `${comp.id}:${vid}`;
@@ -398,7 +406,7 @@ export function CmOptimizerPanel({
                     <div className={styles.altStylesLine}>
                       Other tested styles:{" "}
                       {comp.altStyles
-                        .map((alt) => `${alt.styles.map((s) => STYLE_LABELS[s as StyleNum]).join("/")} (${fmtPct(alt.teamWins, alt.races)}${alt.round ? ` ${alt.round}` : ""})`)
+                        .map((alt) => `${memberOrder.map((uIdx) => STYLE_LABELS[alt.styles[uIdx] as StyleNum]).join("/")} (${fmtPct(alt.teamWins, alt.races)}${alt.round ? ` ${alt.round}` : ""})`)
                         .join(" · ")}
                     </div>
                   ) : null}
