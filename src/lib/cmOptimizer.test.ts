@@ -115,10 +115,10 @@ it("extends close finals within budget and keeps a clear cutoff", () => {
 it("keeps two builds per costume and style plus distance S and locks", () => {
   const vets = Array.from({length: 80}, (_, id) => ({
     id, cardId: id === 1 ? 2 : 1, rankScore: id,
-    aptitudes: {middle: id === 2 ? 8 : 7, turf: 7, nige: 1, senko: 7, sashi: id === 3 ? 8 : 6, oikomi: 1},
+    aptitudes: {middle: id === 2 ? 8 : 7, turf: 7, nige: 1, senko: 7, sashi: id === 3 ? 8 : id === 4 ? 7 : 6, oikomi: 1},
   } as VeteranLike));
   const plan = screeningPlan(vets, "2,000 m - Turf", [{vetId: 0}]);
-  expect(plan.keep).toEqual(new Set([0,1,2,3,78,79]));
+  expect(plan.keep).toEqual(new Set([0,1,2,3,4,78,79]));
   expect(plan.prune).toBe(true);
   expect(screeningPlan(vets, "", []).prune).toBe(false);
 });
