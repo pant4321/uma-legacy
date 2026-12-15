@@ -318,11 +318,34 @@ export function bestStylePerTrio(ranked: CmCompEval[]): CmCompEval[] {
 
 export function finalists(ranked: CmCompEval[]) {
   const unique = bestStylePerTrio(ranked);
-  if (unique.length <= 5) return unique;
-  const cutoff = unique[4];
-  const p = cutoff.teamWins / cutoff.races;
-  const slack = Math.sqrt(cutoff.races * p * (1 - p));
-  return unique.slice(0, 10).filter(e => e.teamWins >= cutoff.teamWins - slack);
+  let topTrios: CmCompEval[];
+  if (unique.length <= 5) {
+    topTrios = unique;
+  } else {
+    const cutoff = unique[4];
+    const p = cutoff.teamWins / Math.max(1, cutoff.races);
+    const slack = Math.sqrt(cutoff.races * p * (1 - p));
+    topTrios = unique.slice(0, 10).filter(e => e.teamWins >= cutoff.teamWins - slack);
+  }
+
+  // Keep distinct-trio diversity while allowing close runner-up styles of the
+  // leading two trios into Finals so noisy Round 2 draws don't lock in a worse style.
+  const selected = new Set<CmCompEval>(topTrios);
+  topTrios.slice(0, 2).forEach((leader, idx) => {
+    if (!leader.vetIds) return;
+    const key = trio(leader);
+    const pL = leader.teamWins / Math.max(1, leader.races);
+    const styleSlack = 2 * Math.sqrt(leader.races * pL * (1 - pL));
+    const maxExtras = idx === 0 ? 3 : 2;
+    let added = 0;
+    for (const e of ranked) {
+      if (selected.has(e) || !e.vetIds || trio(e) !== key) continue;
+      if (e.teamWins < leader.teamWins - styleSlack) continue;
+      selected.add(e);
+      if (++added >= maxExtras) break;
+    }
+  });
+  return ranked.filter(e => selected.has(e));
 }
 
 export interface CmRunnerBackend {
@@ -414,6 +437,8 @@ export async function pairedRound(
   // Both stages, every planned interim look and every ordered pair. This
   // includes the choice of leader after seeing each batch.
   const alpha = 0.05 / (2 * (looks - 1) * comps.length * Math.max(1, comps.length - 1));
+  const hasTrios = comps.every(c => Array.isArray(c.vetIds));
+  const trioKey = (e: CmCompEval) => (hasTrios && e.vetIds ? trio(e) : e.id);
   const sums = new Map<string, CmCompEval>();
   const stopped: CmCompEval[] = [];
   let active = comps;
@@ -428,13 +453,21 @@ export async function pairedRound(
     done += seeds;
     if (done === total) break;
     const ranked = active.map(c => sums.get(c.id)!).sort((a,b) => b.teamWins - a.teamWins);
-    for (const rival of ranked.slice(5)) {
-      let better = 0;
+    const seenTrios = new Set<string>();
+    for (const rival of ranked) {
+      const rivalKey = trioKey(rival);
+      const isLeadingTrio = !seenTrios.has(rivalKey) && seenTrios.size < 5;
+      seenTrios.add(rivalKey);
+      if (isLeadingTrio) continue;
+      const betterTrios = new Set<string>();
       for (const other of ranked) {
         if (other.teamWins <= rival.teamWins) break;
-        if (pairedP(other, rival) < alpha && ++better === 5) break;
+        if (pairedP(other, rival) < alpha) {
+          betterTrios.add(trioKey(other));
+          if (betterTrios.size === 5) break;
+        }
       }
-      if (better === 5) {
+      if (betterTrios.size === 5) {
         stopped.push(rival);
         sums.delete(rival.id);
       }
@@ -603,14 +636,21 @@ export async function runCmOptimize(
       const key = trio(comp);
       const styleKey = (e: CmCompEval) => e.vetIds.map((id, i) => `${id}:${e.styles[i]}`).sort().join(",");
       const mainStyleKey = styleKey(comp);
-      const altStyles = r2
-        .filter(e => trio(e) === key && styleKey(e) !== mainStyleKey)
+      const seenStyles = new Set<string>([mainStyleKey]);
+      const finalsAlts = [...r3, ...rankEvals(finalRun.stopped)]
+        .filter(e => trio(e) === key && !seenStyles.has(styleKey(e)))
+        .map(e => ({ e, round: "Finals" as const }));
+      for (const { e } of finalsAlts) seenStyles.add(styleKey(e));
+      const r2Alts = r2
+        .filter(e => trio(e) === key && !seenStyles.has(styleKey(e)))
+        .map(e => ({ e, round: "R2" as const }));
+      const altStyles = [...finalsAlts, ...r2Alts]
         .slice(0, 2)
-        .map(e => {
+        .map(({ e, round }) => {
           // Align alt style order to match comp.vetIds order for clean UI display.
           const byVet = new Map(e.vetIds.map((id, i) => [id, e.styles[i]]));
           const aligned = comp.vetIds.map(id => byVet.get(id) ?? 2) as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
-          return { styles: aligned, teamWins: e.teamWins, races: e.races };
+          return { styles: aligned, teamWins: e.teamWins, races: e.races, round };
         });
       return altStyles.length ? { ...comp, altStyles } : comp;
     }),

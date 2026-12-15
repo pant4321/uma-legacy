@@ -396,9 +396,9 @@ export function CmOptimizerPanel({
 
                   {comp.altStyles && comp.altStyles.length > 0 ? (
                     <div className={styles.altStylesLine}>
-                      Other tested styles (R2):{" "}
+                      Other tested styles:{" "}
                       {comp.altStyles
-                        .map((alt) => `${alt.styles.map((s) => STYLE_LABELS[s as StyleNum]).join("/")} (${fmtPct(alt.teamWins, alt.races)})`)
+                        .map((alt) => `${alt.styles.map((s) => STYLE_LABELS[s as StyleNum]).join("/")} (${fmtPct(alt.teamWins, alt.races)}${alt.round ? ` ${alt.round}` : ""})`)
                         .join(" · ")}
                     </div>
                   ) : null}

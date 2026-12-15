@@ -157,6 +157,7 @@ export interface CmCompEval {
     styles: [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
     teamWins: number;
     races: number;
+    round?: "Finals" | "R2";
   }>;
 }
 

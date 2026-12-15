@@ -191,7 +191,7 @@ it("groups reordered teammates and rewards standout style trials", () => {
   expect(styleScore([a,b])).toBeCloseTo(0.35);
 });
 
-it("deduplicates style variants of the same trio when picking finalists", () => {
+it("keeps five distinct trios in finalists while retaining close runner-up styles of leading trios", () => {
   const make = (id: string, vetIds: [number, number, number], styles: [1|2|3|4, 1|2|3|4, 1|2|3|4], teamWins: number) =>
     ({ id, vetIds, styles, teamWins, races: 160 } as CmCompEval);
   const ranked = [
@@ -199,11 +199,39 @@ it("deduplicates style variants of the same trio when picking finalists", () => 
     make("g2", [1, 2, 3], [2, 3, 3], 61),
     make("g3", [1, 2, 3], [2, 4, 4], 60),
     make("g4", [1, 2, 3], [2, 4, 3], 59),
+    make("g5", [1, 2, 3], [2, 1, 1], 30), // >2 SE behind g1, should be dropped
     make("t2", [1, 2, 4], [2, 3, 3], 55),
     make("t3", [1, 5, 3], [2, 1, 4], 54),
     make("t4", [6, 2, 3], [2, 3, 4], 53),
     make("t5", [7, 2, 3], [2, 3, 4], 52),
   ];
   const picked = finalists(ranked);
-  expect(picked.map(e => e.id)).toEqual(["g1", "t2", "t3", "t4", "t5"]);
+  expect(picked.map(e => e.id)).toEqual(["g1", "g2", "g3", "g4", "t2", "t3", "t4", "t5"]);
+});
+
+it("does not let style clones trigger early stopping of the top five distinct trios in pairedRound", async () => {
+  const makeTeam = (id: string, vetIds: [number, number, number], styles: [1|2|3|4, 1|2|3|4, 1|2|3|4]) =>
+    ({ id, vetIds, styles } as CmComp);
+  const teams = [
+    makeTeam("g1", [1, 2, 3], [2, 3, 4]),
+    makeTeam("g2", [1, 2, 3], [2, 3, 3]),
+    makeTeam("g3", [1, 2, 3], [2, 4, 4]),
+    makeTeam("g4", [1, 2, 3], [2, 4, 3]),
+    makeTeam("t2", [1, 2, 4], [2, 3, 3]),
+    makeTeam("t3", [1, 5, 3], [2, 1, 4]),
+    makeTeam("t4", [6, 2, 3], [2, 3, 4]),
+    makeTeam("t5", [7, 2, 3], [2, 3, 4]),
+  ];
+  const result = await pairedRound(teams, 300, 0, async (active, n) =>
+    active.map((c) => {
+      // Only g1..g4 and t2 win; t3..t5 lose cleanly, yet t3..t5 are still top-5 distinct trios.
+      const wins = c.id.startsWith("g") || c.id === "t2" ? n : 0;
+      return { ...outcomes(c.id, (wins ? "1" : "0").repeat(n)), vetIds: c.vetIds, styles: c.styles };
+    }),
+  );
+  const completedTrios = new Set(result.complete.map(trio));
+  expect(completedTrios.size).toBe(5);
+  expect(result.complete.map((e) => e.id)).toEqual(
+    expect.arrayContaining(["g1", "t2", "t3", "t4", "t5"]),
+  );
 });
