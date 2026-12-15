@@ -172,6 +172,7 @@ pub struct CmCompEval {
     pub styles: [i32; 3],
     pub races: usize,
     pub team_wins: usize,
+    pub win_bits: Vec<u8>,
     pub member_wins: [usize; 3],
     pub member_top3: [usize; 3],
     pub member_hp_survived: [usize; 3],
@@ -1085,6 +1086,7 @@ pub fn eval_comp_batch(
         }
 
         let mut team_wins = 0usize;
+        let mut win_bits = vec![0u8; opts.seeds.div_ceil(8)];
         let mut member_wins = [0usize; 3];
         let mut member_top3 = [0usize; 3];
         let mut member_hp_survived = [0usize; 3];
@@ -1092,7 +1094,7 @@ pub fn eval_comp_batch(
         let mut member_unique_procs = [0usize; 3];
         let mut wins_by_archetype: HashMap<String, ArchetypeBreakdown> = HashMap::new();
 
-        for slot in &schedule {
+        for (race, slot) in schedule.iter().enumerate() {
             let opp1 = pool[slot.opp1_idx];
             let opp2 = pool[slot.opp2_idx];
 
@@ -1199,6 +1201,7 @@ pub fn eval_comp_batch(
 
             if user_won {
                 team_wins += 1;
+                win_bits[race / 8] |= 1 << (race % 8);
             }
             let arch = dominant_lobby_archetype(&opp1.archetype, &opp2.archetype);
             let entry = wins_by_archetype.entry(arch.to_string()).or_default();
@@ -1218,6 +1221,7 @@ pub fn eval_comp_batch(
             styles: comp.styles,
             races: opts.seeds,
             team_wins,
+            win_bits,
             member_wins,
             member_top3,
             member_hp_survived,
@@ -1364,6 +1368,7 @@ mod tests {
         };
         let rc = eval_comp_batch(&vets, &[comp], &preset, &custom_opts, &data).unwrap();
         assert_eq!(rc[0].team_wins, 10, "Strong team must win 10/10 vs 350-stat custom team (0-based finish_order == 0)");
+        assert_eq!(rc[0].win_bits, vec![255, 3]);
         assert!(!rc[0].low_sample_warning);
     }
 

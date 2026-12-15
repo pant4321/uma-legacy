@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
-import { cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
+import { pairedP, pairedRound, screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
+import { mergeCmCompEvals, type CmComp, cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
 
 function candidate(vetId: number, charaId = vetId, role: ScreenedCandidate["role"] = "ace"): ScreenedCandidate {
   return {
@@ -133,4 +133,39 @@ it("gives all ten leading builds four matched comparisons", () => {
   for (const a of aces) {
     expect(teams.filter(t => t.vetIds[0] === a.vetId && t.vetIds[1] >= 20).length).toBeGreaterThanOrEqual(4);
   }
+});
+
+function outcomes(id: string, bits: string): CmCompEval {
+  const winBits = Array(Math.ceil(bits.length / 8)).fill(0);
+  for (let i = 0; i < bits.length; i++) if (bits[i] === "1") winBits[i >> 3] |= 1 << (i % 8);
+  const zeros = () => [0, 0, 0] as [number, number, number];
+  return { id, winBits, races: bits.length, teamWins: bits.split("1").length - 1,
+    vetIds: [1,2,3], styles: [1,2,3], memberWins: zeros(), memberTop3: zeros(),
+    memberHpSurvived: zeros(), memberFullSpurt: zeros(), memberUniqueProcs: zeros(),
+    winsByArchetype: {}, filteredPoolSize: 10, lowSampleWarning: false };
+}
+
+it("concatenates packed races across unaligned worker shards", () => {
+  const merged = mergeCmCompEvals([outcomes("a", "101"), outcomes("a", "0101011")]);
+  expect(merged.winBits).toEqual(outcomes("a", "1010101011").winBits);
+  expect(outcomes("a", "1".repeat(1000)).winBits).toHaveLength(125);
+});
+
+it("uses only discordant races and skips comparisons without paired data", () => {
+  const a = outcomes("a", "1111100");
+  const b = outcomes("b", "1000010");
+  expect(pairedP(a,b)).toBe(6/32);
+  expect(pairedP(a,{...b, winBits: undefined})).toBe(1);
+});
+
+it("stops clear losses and preserves contiguous schedules for close teams", async () => {
+  const teams = ["a","b","c","d"].map(id => ({id} as CmComp));
+  const calls: number[] = [];
+  const result = await pairedRound(teams, 300, 500, async (active, n, base) => {
+    calls.push(base);
+    return active.map(({id},i) => outcomes(id, "1".repeat(id === "d" ? 0 : n-i).padEnd(n,"0")));
+  });
+  expect(calls).toEqual([500,650]);
+  expect(result.stopped.map(e => [e.id,e.races])).toEqual([["d",150]]);
+  expect(result.complete.map(e => e.races)).toEqual([300,300,300]);
 });
