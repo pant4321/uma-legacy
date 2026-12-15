@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
+import { screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
 import { cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
 
 function candidate(vetId: number, charaId = vetId, role: ScreenedCandidate["role"] = "ace"): ScreenedCandidate {
@@ -110,4 +110,27 @@ it("extends close finals within budget and keeps a clear cutoff", () => {
   const rows = (wins: number[]) => wins.map(teamWins => ({ teamWins, races: 160 } as CmCompEval));
   expect(finalists(rows([61, 60, 59, 58, 57, 57, 56, 55, 55, 54, 54]))).toHaveLength(10);
   expect(finalists(rows([61, 60, 59, 58, 57, 40]))).toHaveLength(5);
+});
+
+it("keeps two builds per costume and style plus distance S and locks", () => {
+  const vets = Array.from({length: 80}, (_, id) => ({
+    id, cardId: id === 1 ? 2 : 1, rankScore: id,
+    aptitudes: {middle: id === 2 ? 8 : 7, turf: 7, nige: 1, senko: 7, sashi: id === 3 ? 8 : id === 4 ? 7 : 6, oikomi: 1},
+  } as VeteranLike));
+  const plan = screeningPlan(vets, "2,000 m - Turf", [{vetId: 0}]);
+  expect(plan.keep).toEqual(new Set([0,1,2,3,4,78,79]));
+  expect(plan.prune).toBe(true);
+  expect(screeningPlan(vets, "", []).prune).toBe(false);
+});
+
+it("gives all ten leading builds four matched comparisons", () => {
+  const aces = Array.from({length: 10}, (_, i) => candidate(i + 1));
+  const supports = [20,21,22,23].map(id => candidate(id, id, "debuffer"));
+  aces[0].score = 100;
+  const teams = generateCmCandidateComps(screen(aces, supports));
+  const exposure = aces.map(a => teams.filter(t => t.vetIds.includes(a.vetId)).length);
+  expect(Math.max(...exposure) - Math.min(...exposure)).toBeLessThanOrEqual(3);
+  for (const a of aces) {
+    expect(teams.filter(t => t.vetIds[0] === a.vetId && t.vetIds[1] >= 20).length).toBeGreaterThanOrEqual(4);
+  }
 });

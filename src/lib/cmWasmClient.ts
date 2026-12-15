@@ -283,11 +283,11 @@ export async function runCmTeamOptimizer(
         presetJson: JSON.stringify(preset),
         lockedJson: JSON.stringify(locked),
       };
-      const count = Math.min(workers.length, Math.max(1, veterans.length));
+      const count = opts.pairShard ? 1 : Math.min(workers.length, Math.max(1, veterans.length));
       const parts = await runPoolQueue(workers, Array.from({ length: count }, (_, index) =>
         async (worker: WorkerHandle) => {
-          const optsJson = JSON.stringify({ ...opts, pairShard: [index, count] });
-          const raw = await runBatch(session, `screen-${count}-${index}`, () =>
+          const optsJson = JSON.stringify({ ...opts, pairShard: opts.pairShard ?? [index, count] });
+          const raw = await runBatch(session, opts.pairShard ? "support-scan" : `screen-${count}-${index}`, () =>
             worker.call("cm_screen_candidates", { ...shared, optsJson }));
           return JSON.parse(raw) as CmScreenResult;
         }), signal);
