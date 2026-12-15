@@ -95,6 +95,7 @@ export interface CmEvalOptions {
 }
 
 export interface CmScreenOptions {
+  screenTies?: boolean;
   pairShard?: [number, number];
   tier: CmTier;
   lobbyFilter: CmLobbyFilter;
@@ -154,6 +155,7 @@ export interface CmCompEval {
 }
 
 export interface CmOptimizeProgress {
+  batchUnits?: number;
   stage: 'screening' | 'round1' | 'round2' | 'round3' | 'done';
   label: string;
   completedUnits: number;

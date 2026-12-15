@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairedP, pairedRound, screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
+import { trio, styleScore, pairedP, pairedRound, screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
 import { mergeCmCompEvals, type CmComp, cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
 
 function candidate(vetId: number, charaId = vetId, role: ScreenedCandidate["role"] = "ace"): ScreenedCandidate {
@@ -154,12 +154,12 @@ it("concatenates packed races across unaligned worker shards", () => {
 it("uses only discordant races and skips comparisons without paired data", () => {
   const a = outcomes("a", "1111100");
   const b = outcomes("b", "1000010");
-  expect(pairedP(a,b)).toBe(6/32);
+  expect(pairedP(a,b)).toBeCloseTo(6/32, 14);
   expect(pairedP(a,{...b, winBits: undefined})).toBe(1);
 });
 
 it("stops clear losses and preserves contiguous schedules for close teams", async () => {
-  const teams = ["a","b","c","d"].map(id => ({id} as CmComp));
+  const teams = ["a","b","c","e","f","d"].map(id => ({id} as CmComp));
   const calls: number[] = [];
   const result = await pairedRound(teams, 300, 500, async (active, n, base) => {
     calls.push(base);
@@ -167,5 +167,26 @@ it("stops clear losses and preserves contiguous schedules for close teams", asyn
   });
   expect(calls).toEqual([500,650]);
   expect(result.stopped.map(e => [e.id,e.races])).toEqual([["d",150]]);
-  expect(result.complete.map(e => e.races)).toEqual([300,300,300]);
+  expect(result.complete.map(e => e.races)).toEqual([300,300,300,300,300]);
+});
+
+it("compares long schedules even with more than 1000 discordant outcomes", () => {
+  const left = outcomes("a", "1".repeat(800) + "0".repeat(700));
+  const right = outcomes("b", "0".repeat(800) + "1".repeat(700));
+  expect(pairedP(left, right)).toBeCloseTo(0.0053, 3);
+  expect(pairedP(left, left)).toBe(1);
+});
+
+it("retains a rival when only four teams are significantly better", async () => {
+  const teams = ["a","b","c","d","e","f"].map(id => ({id} as CmComp));
+  const result = await pairedRound(teams, 300, 0, async (active, n) =>
+    active.map(({id}, i) => outcomes(id, (i < 4 ? "1" : "0").repeat(n))));
+  expect(result.complete).toHaveLength(6);
+});
+
+it("groups reordered teammates and rewards standout style trials", () => {
+  const a = outcomes("a","1111000000");
+  const b = outcomes("b","1100000000");
+  expect(trio(a)).toBe(trio({...b,vetIds:[3,1,2]}));
+  expect(styleScore([a,b])).toBeCloseTo(0.35);
 });

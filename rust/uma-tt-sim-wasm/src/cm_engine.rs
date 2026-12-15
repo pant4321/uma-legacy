@@ -198,6 +198,8 @@ pub struct CmScreenOptions {
     /// Zero-based shard index and count, applied after global candidate pruning.
     #[serde(default)]
     pub pair_shard: Option<[usize; 2]>,
+    #[serde(default)]
+    pub screen_ties: bool,
     #[serde(default = "default_tier_str")]
     pub tier: String,
     #[serde(default = "default_lobby_filter")]
@@ -818,7 +820,8 @@ pub fn screen_candidates(
         pairs.push((v, styles[0]));
         for &st in &styles[1..] {
             let apt = vet_style_apt(v, st);
-            if apt >= 5 && apt >= best - 1 { extra_styles.push((v, st)); }
+            if opts.screen_ties && apt == best && apt >= 5 { pairs.push((v, st)); }
+            else if apt >= 5 && apt >= best - 1 { extra_styles.push((v, st)); }
         }
     }
     extra_styles.sort_by_key(|(v, st)| std::cmp::Reverse(vet_style_apt(v, *st)));
@@ -1389,6 +1392,10 @@ mod tests {
         let result = screen_candidates(&vets, &preset, &opts, &[], &data).unwrap();
         assert_eq!(result.screened_pairs, vets.len());
         assert!(vets.iter().all(|v| result.aces.iter().any(|a| a.vet_id == v.id && a.style == 4)));
+        for v in &mut vets { v.aptitudes.sashi = 8; }
+        let tied = CmScreenOptions { screen_ties: true, ..opts };
+        let result = screen_candidates(&vets, &preset, &tied, &[], &data).unwrap();
+        assert_eq!(result.screened_pairs, vets.len() * 2);
     }
 
     #[test]
@@ -1396,6 +1403,7 @@ mod tests {
         let (data, preset, vets) = load_test_data();
         let opts = CmScreenOptions {
             pair_shard: None,
+            screen_ties: false,
             tier: "graded_a".to_string(),
             lobby_filter: "all".to_string(),
             parfait: true,
