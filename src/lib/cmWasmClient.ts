@@ -348,10 +348,10 @@ export async function runCmTeamOptimizer(
             }));
             doneTasks++;
             if (activeRoundProgress) {
-              const approxUnits = Math.round((doneTasks / totalTasks) * activeRoundProgress.totalUnits);
+              const approxUnits = Math.round((doneTasks / totalTasks) * (activeRoundProgress.batchUnits ?? activeRoundProgress.totalUnits));
               onProgress?.({
                 ...activeRoundProgress,
-                completedUnits: Math.min(activeRoundProgress.totalUnits, approxUnits),
+                completedUnits: Math.min(activeRoundProgress.totalUnits, activeRoundProgress.completedUnits + approxUnits),
               });
             }
             return JSON.parse(raw) as CmCompEval[];

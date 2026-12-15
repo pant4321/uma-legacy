@@ -95,6 +95,7 @@ export interface CmEvalOptions {
 }
 
 export interface CmScreenOptions {
+  screenTies?: boolean;
   pairShard?: [number, number];
   tier: CmTier;
   lobbyFilter: CmLobbyFilter;
@@ -136,6 +137,8 @@ export interface ArchetypeBreakdown {
 }
 
 export interface CmCompEval {
+  /** One bit per scheduled race, least significant bit first. */
+  winBits?: number[];
   id: string;
   vetIds: [number, number, number];
   styles: [number, number, number];
@@ -152,6 +155,7 @@ export interface CmCompEval {
 }
 
 export interface CmOptimizeProgress {
+  batchUnits?: number;
   stage: 'screening' | 'round1' | 'round2' | 'round3' | 'done';
   label: string;
   completedUnits: number;
@@ -171,7 +175,7 @@ export interface CmSearchTrace {
   seedBases: number[];
   teams: (CmComp & {
     source: "initial" | "refinement";
-    rounds: { rank: number; wins: number; races: number }[];
+    rounds: { stopped?: boolean; rank: number; wins: number; races: number }[];
   })[];
 }
 
@@ -202,6 +206,8 @@ export function mergeCmCompEvals(shards: CmCompEval[]): CmCompEval {
   const first = shards[0];
   const merged: CmCompEval = {
     ...first,
+    winBits: shards.every(s => s.winBits?.length === Math.ceil(s.races / 8))
+      ? Array(Math.ceil(shards.reduce((n, s) => n + s.races, 0) / 8)).fill(0) : undefined,
     races: 0,
     teamWins: 0,
     memberWins: [0, 0, 0],
@@ -212,6 +218,12 @@ export function mergeCmCompEvals(shards: CmCompEval[]): CmCompEval {
     winsByArchetype: {},
   };
   for (const s of shards) {
+    if (merged.winBits && s.winBits) {
+      for (let i = 0; i < s.races; i++) {
+        const j = merged.races + i;
+        if (s.winBits[i >> 3] & (1 << (i % 8))) merged.winBits[j >> 3] |= 1 << (j % 8);
+      }
+    }
     merged.races += s.races;
     merged.teamWins += s.teamWins;
     for (let i = 0; i < 3; i++) {

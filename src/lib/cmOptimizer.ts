@@ -1,4 +1,4 @@
-import { CM_VALIDATION_SEED } from "./cmTypes";
+import { CM_VALIDATION_SEED, mergeCmCompEvals } from "./cmTypes";
 import type { RunSession } from "./optimizerSession";
 import { optimizerBudget } from "./optimizerBudget";
 import type {
@@ -260,13 +260,22 @@ export function refineDebuffers(
   return result;
 }
 
+export function trio(team: CmComp | CmCompEval) {
+  return [...team.vetIds].sort((a,b) => a - b).join(",");
+}
+
+export function styleScore(trials: CmCompEval[]) {
+  const rates = trials.map(e => e.teamWins / e.races);
+  return (Math.max(...rates) + rates.reduce((sum, r) => sum + r, 0) / rates.length) / 2;
+}
+
 // Don't let many correlated style variants of one trio eliminate other
 // competitive teams. Keep half the places for the best distinct trios.
 export function promoteTeams(ranked: CmCompEval[], limit: number) {
   const seen = new Set<string>();
   const selected = new Set<CmCompEval>();
   for (const e of ranked) {
-    const key = e.vetIds.join(",");
+    const key = trio(e);
     if (seen.has(key)) continue;
     seen.add(key);
     selected.add(e);
@@ -280,7 +289,7 @@ export function promoteTeams(ranked: CmCompEval[], limit: number) {
   // style of the strongest trio on fresh opponents, including unlucky starts.
   const groups = new Map<string, CmCompEval[]>();
   for (const e of ranked) {
-    const key = e.vetIds.join(",");
+    const key = trio(e);
     const group = groups.get(key) ?? [];
     group.push(e);
     groups.set(key, group);
@@ -326,6 +335,7 @@ export function screeningPlan(veterans: VeteranLike[], label: string, locked: Cm
   const eligible = new Set<number>();
   const keep = new Set(fixed);
   const groups = new Map<string, VeteranLike[]>();
+  const styleCounts = new Map<number, number>();
   const priority = new Map<number, number>();
   if (meters && surface) for (const v of veterans) {
     const a = v.aptitudes;
@@ -333,6 +343,8 @@ export function screeningPlan(veterans: VeteranLike[], label: string, locked: Cm
     const best = Math.max(...styles);
     if (!fixed.has(v.id) && (a[surface] < 4 || a[distance] < 4 || best < 5)) continue;
     eligible.add(v.id);
+    styleCounts.set(v.id, best < 5 || locked.some(l => l.vetId === v.id && l.style)
+      ? 1 : styles.filter(apt => apt === best).length);
     // Only break simulation ties. Favor distance S, then course fit and rating.
     priority.set(v.id, Number(a[distance] >= 8) * 1e6 + (a[distance] + a[surface] + best) * 1000 + v.rankScore);
     if (a[distance] >= 8) keep.add(v.id);
@@ -350,7 +362,72 @@ export function screeningPlan(veterans: VeteranLike[], label: string, locked: Cm
   }
   // Small pools get extra styles from WASM up to 72 pairs.
   const prune = eligible.size > 72 && keep.size < eligible.size;
-  return { eligible, keep, priority, prune };
+  return { styleCounts, eligible, keep, priority, prune };
+}
+
+// Exact one-sided paired sign test. Concordant wins and losses cancel.
+
+export function pairedP(leader: CmCompEval, rival: CmCompEval) {
+  const n = leader.races;
+  if (n !== rival.races || !leader.winBits || !rival.winBits ||
+      leader.winBits.length !== Math.ceil(n / 8) || rival.winBits.length !== Math.ceil(n / 8)) return 1;
+  let wins = 0, losses = 0;
+  for (let i = 0; i < n; i++) {
+    const mask = 1 << (i % 8);
+    const a = leader.winBits[i >> 3] & mask;
+    const b = rival.winBits[i >> 3] & mask;
+    if (a > b) wins++;
+    if (b > a) losses++;
+  }
+  if (wins <= losses) return 1;
+  // Normalize the binomial masses at the mode to avoid underflow at 2^-d.
+  const d = wins + losses;
+  const mode = Math.floor(d / 2);
+  let mass = 1, sum = 0, tail = 0;
+  for (let k = mode; k >= 0; k--) {
+    sum += k * 2 === d ? mass : 2 * mass;
+    if (k <= losses) tail += mass;
+    mass *= k / (d - k + 1);
+  }
+  return tail / sum;
+}
+
+export async function pairedRound(
+  comps: CmComp[], total: number, base: number,
+  evaluate: (active: CmComp[], seeds: number, seedBase: number) => Promise<CmCompEval[]>,
+) {
+  const looks = Math.max(2, Math.ceil(total / 150));
+  // Both stages, every planned interim look and every ordered pair. This
+  // includes the choice of leader after seeing each batch.
+  const alpha = 0.05 / (2 * (looks - 1) * comps.length * Math.max(1, comps.length - 1));
+  const sums = new Map<string, CmCompEval>();
+  const stopped: CmCompEval[] = [];
+  let active = comps;
+  let done = 0;
+  while (done < total) {
+    const seeds = Math.min(total - done, active.length <= 5 ? total : Math.ceil(total / looks));
+    const chunk = await evaluate(active, seeds, base + done);
+    for (const row of chunk) {
+      const prev = sums.get(row.id);
+      sums.set(row.id, prev ? mergeCmCompEvals([prev, row]) : row);
+    }
+    done += seeds;
+    if (done === total) break;
+    const ranked = active.map(c => sums.get(c.id)!).sort((a,b) => b.teamWins - a.teamWins);
+    for (const rival of ranked.slice(5)) {
+      let better = 0;
+      for (const other of ranked) {
+        if (other.teamWins <= rival.teamWins) break;
+        if (pairedP(other, rival) < alpha && ++better === 5) break;
+      }
+      if (better === 5) {
+        stopped.push(rival);
+        sums.delete(rival.id);
+      }
+    }
+    active = active.filter(c => sums.has(c.id));
+  }
+  return { complete: [...sums.values()], stopped };
 }
 
 export async function runCmOptimize(
@@ -384,14 +461,14 @@ export async function runCmOptimize(
     checkAbort();
     for (const support of scan.supports) plan.keep.add(support.vetId);
     roster = veterans.filter(v => plan.keep.has(v.id));
-    const count = roster.filter(v => plan.eligible.has(v.id)).length;
-    screenSeeds = Math.floor(cmScreen * plan.eligible.size / Math.max(72, count));
+    const count = roster.reduce((n,v) => n + (plan.styleCounts.get(v.id) ?? 0), 0);
+    screenSeeds = Math.max(4, Math.floor(cmScreen * plan.eligible.size / Math.max(72, count)));
   }
   onProgress?.({
     stage: 'screening', label: `Screening candidates · ${screenSeeds} races per build and style`,
     completedUnits: 0, totalUnits: 1, candidateCount: roster.length,
   });
-  const screen = await backend.screenCandidates(roster, preset, { ...options, screenSeeds }, locked);
+  const screen = await backend.screenCandidates(roster, preset, { ...options, screenSeeds, screenTies: plan.prune }, locked);
   checkAbort();
   screen.totalVeterans = veterans.length;
   screen.aces = [...screen.aces].sort((a,b) =>
@@ -438,58 +515,50 @@ export async function runCmOptimize(
   const byId = new Map(allComps.map(c => [c.id, c]));
   const leaders = r1.slice(0, 20).map(e => byId.get(e.id)!);
   const variants = refineDebuffers(leaders, screen.supports, veterans, locked, allComps);
+  const defaults = new Map(screen.supports.filter(s => s.role === "debuffer").map(s => [s.vetId, s.style]));
+  for (const l of locked) defaults.delete(l.vetId);
+  const flips = (team: CmComp | CmCompEval) => team.vetIds.filter((id,i) =>
+    defaults.has(id) && defaults.get(id) !== team.styles[i]).length;
   let rankedFirst = r1;
-  if (variants.length) {
+  async function refine(batch: CmComp[], label: string) {
+    if (!batch.length) return;
     onProgress?.({
-      stage: 'round1',
-      label: `Checking debuffer swaps and styles · ${variants.length} teams × ${first} races`,
-      completedUnits: 0,
-      totalUnits: variants.length,
-      candidateCount: variants.length,
+      stage: 'round1', label: `${label} · ${batch.length} teams × ${first} races`,
+      completedUnits: 0, totalUnits: batch.length, candidateCount: batch.length,
     });
-    // Same opponents and sample size as the original teams, then fresh races in round 2.
-    const extra = await backend.evalComps(veterans, variants, preset, {
+    const extra = await backend.evalComps(veterans, batch, preset, {
       ...baseOpts, seeds: first, seedBase: seedBases[1],
     });
     checkAbort();
-    for (const c of variants) byId.set(c.id, c);
-    rankedFirst = rankEvals([...r1, ...extra]);
+    for (const c of batch) byId.set(c.id, c);
+    rankedFirst = rankEvals([...rankedFirst, ...extra]);
   }
-  const r2Comps = promoteTeams(rankedFirst, 20).map(e => byId.get(e.id)!);
-  onProgress?.({
-    stage: 'round2',
-    label: `Round 2: ${r2Comps.length} comps × ${second} races`,
-    completedUnits: 0,
-    totalUnits: r2Comps.length,
-    candidateCount: r2Comps.length,
-    bestWinRate: rankedFirst[0].teamWins / Math.max(1, rankedFirst[0].races),
-  });
-  const r2 = rankEvals(
-    await backend.evalComps(veterans, r2Comps, preset, {
-      ...baseOpts,
-      seeds: second,
-      seedBase: seedBases[2],
-    }),
-  );
-  checkAbort();
+  // Reuse defaults from round one. Test even very low-aptitude single flips.
+  await refine(variants.filter(c => flips(c) === 0), "Checking debuffer pairs");
+  await refine(variants.filter(c => flips(c) === 1), "Trying single style changes");
+  const doubles = variants.filter(c => flips(c) === 2);
+  const pairScores = new Map<string, number>();
+  for (const key of new Set(doubles.map(trio))) {
+    const trials = rankedFirst.filter(e => trio(e) === key && flips(e) <= 1);
+    if (trials.length) pairScores.set(key, styleScore(trials));
+  }
+  const bestPairs = [...pairScores.keys()].sort((a,b) => pairScores.get(b)! - pairScores.get(a)!).slice(0,2);
+  await refine(doubles.filter(c => bestPairs.includes(trio(c))), "Completing leading style grids");
 
-  const r3Comps = finalists(r2).map(e => byId.get(e.id)!);
-  onProgress?.({
-    stage: 'round3',
-    label: `Round 3: Top ${r3Comps.length} comps × ${final} races`,
-    completedUnits: 0,
-    totalUnits: r3Comps.length,
-    candidateCount: r3Comps.length,
-    bestWinRate: r2[0].teamWins / Math.max(1, r2[0].races),
-  });
-  const r3 = rankEvals(
-    await backend.evalComps(veterans, r3Comps, preset, {
-      ...baseOpts,
-      seeds: final,
-      seedBase: seedBases[3],
-    }),
-  );
-
+  async function race(comps: CmComp[], total: number, base: number, stage: "round2" | "round3") {
+    return pairedRound(comps, total, base, async (active, seeds, seedBase) => {
+      checkAbort();
+      onProgress?.({
+        stage, label: `${stage === "round2" ? "Round 2" : "Finals"} · ${active.length} teams · races ${seedBase-base+1}–${seedBase-base+seeds} of ${total}`,
+        completedUnits: seedBase - base, batchUnits: seeds, totalUnits: total, candidateCount: active.length,
+      });
+      return backend.evalComps(veterans, active, preset, { ...baseOpts, seeds, seedBase });
+    });
+  }
+  const secondRun = await race(promoteTeams(rankedFirst, 20).map(e => byId.get(e.id)!), second, seedBases[2], "round2");
+  const r2 = rankEvals(secondRun.complete);
+  const finalRun = await race(finalists(r2).map(e => byId.get(e.id)!), final, seedBases[3], "round3");
+  const r3 = rankEvals(finalRun.complete);
   checkAbort();
   onProgress?.({
     stage: 'done',
@@ -500,8 +569,8 @@ export async function runCmOptimize(
     bestWinRate: r3[0]?.teamWins / Math.max(1, r3[0]?.races ?? 1),
   });
 
-  const rounds = [rankedFirst, r2, r3].map(round => new Map(round.map((e, index) => [
-    e.id, { rank: index + 1, wins: e.teamWins, races: e.races },
+  const rounds = [rankedFirst, r2.concat(secondRun.stopped), r3.concat(finalRun.stopped)].map((round, stage) => new Map(round.map((e, index) => [
+    e.id, { rank: index + 1, stopped: e.races < [first, second, final][stage], wins: e.teamWins, races: e.races },
   ])));
   const initial = new Set(allComps.map(c => c.id));
   return {
@@ -517,7 +586,7 @@ export async function runCmOptimize(
       })),
     },
     topComps: r3,
-    totalCompsTested: allComps.length + variants.length,
+    totalCompsTested: rankedFirst.length,
     elapsedMs: performance.now() - t0,
   };
 }

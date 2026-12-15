@@ -92,7 +92,7 @@ function SearchTrace({ trace, screen, vetById }: {
               <strong>{team.source === "initial" ? "Initial selection" : team.source === "refinement" ? "Debuffer refinement" : team.source}</strong>
               {labels.map(label => <div key={label}>{label}</div>)}
               {team.rounds.map((r, i) => (
-                <div key={i}>Round {i + 1} · #{r.rank} · {r.wins}/{r.races} wins ({fmtPct(r.wins, r.races)})</div>
+                <div key={i}>Round {i + 1} · {r.stopped ? "Stopped early" : "#" + r.rank} · {r.wins}/{r.races} wins ({fmtPct(r.wins, r.races)})</div>
               ))}
             </div>
           ))}

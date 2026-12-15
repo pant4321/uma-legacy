@@ -172,6 +172,7 @@ pub struct CmCompEval {
     pub styles: [i32; 3],
     pub races: usize,
     pub team_wins: usize,
+    pub win_bits: Vec<u8>,
     pub member_wins: [usize; 3],
     pub member_top3: [usize; 3],
     pub member_hp_survived: [usize; 3],
@@ -197,6 +198,8 @@ pub struct CmScreenOptions {
     /// Zero-based shard index and count, applied after global candidate pruning.
     #[serde(default)]
     pub pair_shard: Option<[usize; 2]>,
+    #[serde(default)]
+    pub screen_ties: bool,
     #[serde(default = "default_tier_str")]
     pub tier: String,
     #[serde(default = "default_lobby_filter")]
@@ -817,7 +820,8 @@ pub fn screen_candidates(
         pairs.push((v, styles[0]));
         for &st in &styles[1..] {
             let apt = vet_style_apt(v, st);
-            if apt >= 5 && apt >= best - 1 { extra_styles.push((v, st)); }
+            if opts.screen_ties && apt == best && apt >= 5 { pairs.push((v, st)); }
+            else if apt >= 5 && apt >= best - 1 { extra_styles.push((v, st)); }
         }
     }
     extra_styles.sort_by_key(|(v, st)| std::cmp::Reverse(vet_style_apt(v, *st)));
@@ -1085,6 +1089,7 @@ pub fn eval_comp_batch(
         }
 
         let mut team_wins = 0usize;
+        let mut win_bits = vec![0u8; opts.seeds.div_ceil(8)];
         let mut member_wins = [0usize; 3];
         let mut member_top3 = [0usize; 3];
         let mut member_hp_survived = [0usize; 3];
@@ -1092,7 +1097,7 @@ pub fn eval_comp_batch(
         let mut member_unique_procs = [0usize; 3];
         let mut wins_by_archetype: HashMap<String, ArchetypeBreakdown> = HashMap::new();
 
-        for slot in &schedule {
+        for (race, slot) in schedule.iter().enumerate() {
             let opp1 = pool[slot.opp1_idx];
             let opp2 = pool[slot.opp2_idx];
 
@@ -1199,6 +1204,7 @@ pub fn eval_comp_batch(
 
             if user_won {
                 team_wins += 1;
+                win_bits[race / 8] |= 1 << (race % 8);
             }
             let arch = dominant_lobby_archetype(&opp1.archetype, &opp2.archetype);
             let entry = wins_by_archetype.entry(arch.to_string()).or_default();
@@ -1218,6 +1224,7 @@ pub fn eval_comp_batch(
             styles: comp.styles,
             races: opts.seeds,
             team_wins,
+            win_bits,
             member_wins,
             member_top3,
             member_hp_survived,
@@ -1364,6 +1371,7 @@ mod tests {
         };
         let rc = eval_comp_batch(&vets, &[comp], &preset, &custom_opts, &data).unwrap();
         assert_eq!(rc[0].team_wins, 10, "Strong team must win 10/10 vs 350-stat custom team (0-based finish_order == 0)");
+        assert_eq!(rc[0].win_bits, vec![255, 3]);
         assert!(!rc[0].low_sample_warning);
     }
 
@@ -1384,6 +1392,10 @@ mod tests {
         let result = screen_candidates(&vets, &preset, &opts, &[], &data).unwrap();
         assert_eq!(result.screened_pairs, vets.len());
         assert!(vets.iter().all(|v| result.aces.iter().any(|a| a.vet_id == v.id && a.style == 4)));
+        for v in &mut vets { v.aptitudes.sashi = 8; }
+        let tied = CmScreenOptions { screen_ties: true, ..opts };
+        let result = screen_candidates(&vets, &preset, &tied, &[], &data).unwrap();
+        assert_eq!(result.screened_pairs, vets.len() * 2);
     }
 
     #[test]
@@ -1391,6 +1403,7 @@ mod tests {
         let (data, preset, vets) = load_test_data();
         let opts = CmScreenOptions {
             pair_shard: None,
+            screen_ties: false,
             tier: "graded_a".to_string(),
             lobby_filter: "all".to_string(),
             parfait: true,
