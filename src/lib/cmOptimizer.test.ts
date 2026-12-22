@@ -266,7 +266,7 @@ it("buildStyleVariantsForTrios tests debuffer styles and multi-style aces while 
     winsByArchetype: {}, filteredPoolSize: 50, lowSampleWarning: false,
   };
   const variants = buildStyleVariantsForTrios([baseEval], pool, [{ vetId: 2, style: 1 }]);
-  expect(variants.length).toBe(4);
+  expect(variants.length).toBe(2);
   expect(variants.some(v => v.styles[2] === 4)).toBe(true);
   expect(variants.some(v => v.styles[0] === 3 && v.styles[2] === 3)).toBe(true);
   expect(variants.every(v => v.styles[1] === 1)).toBe(true);

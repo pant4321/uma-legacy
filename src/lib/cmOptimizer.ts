@@ -640,28 +640,29 @@ export function buildStyleVariantsForTrios(
       .map((id, i) => (!fixedStyle.has(id) && debufferIds.has(id) ? i : -1))
       .filter((i) => i >= 0);
 
+    // Debuffers only test backline styles (Late/End) plus their own current/default style,
+    // avoiding Front/Pace winner's-curse noise traps while cutting style-pass compute ~60%.
+    const debStyles = (cur: 1 | 2 | 3 | 4): Array<1 | 2 | 3 | 4> =>
+      [...new Set<1 | 2 | 3 | 4>([cur, 3, 4])];
+
     if (debIdx.length === 1) {
       const idx = debIdx[0];
-      for (const st of [1, 2, 3, 4] as const) {
+      for (const st of debStyles(t.styles[idx] as 1 | 2 | 3 | 4)) {
         const next = [...t.styles] as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
         next[idx] = st;
         pushVariant(t.vetIds, next);
       }
     } else if (debIdx.length === 2) {
       const [i0, i1] = debIdx;
-      const pairs: Array<[1 | 2 | 3 | 4, 1 | 2 | 3 | 4]> = [];
-      const cur0 = t.styles[i0] as 1 | 2 | 3 | 4;
-      const cur1 = t.styles[i1] as 1 | 2 | 3 | 4;
-      for (const s0 of [1, 2, 3, 4] as const) pairs.push([s0, cur1]);
-      for (const s1 of [1, 2, 3, 4] as const) pairs.push([cur0, s1]);
-      for (const s0 of [3, 4] as const) {
-        for (const s1 of [3, 4] as const) pairs.push([s0, s1]);
-      }
-      for (const [s0, s1] of pairs) {
-        const next = [...t.styles] as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
-        next[i0] = s0;
-        next[i1] = s1;
-        pushVariant(t.vetIds, next);
+      const s0List = debStyles(t.styles[i0] as 1 | 2 | 3 | 4);
+      const s1List = debStyles(t.styles[i1] as 1 | 2 | 3 | 4);
+      for (const s0 of s0List) {
+        for (const s1 of s1List) {
+          const next = [...t.styles] as [1 | 2 | 3 | 4, 1 | 2 | 3 | 4, 1 | 2 | 3 | 4];
+          next[i0] = s0;
+          next[i1] = s1;
+          pushVariant(t.vetIds, next);
+        }
       }
     }
 
@@ -863,7 +864,7 @@ export async function runCmOptimize(
   // Step 5: Style optimization ONLY on top 5 distinct trios from R2, paired on seedBases[2]
   const topTrios = bestStylePerTrio(r2).slice(0, 5);
   const styleVariants = buildStyleVariantsForTrios(topTrios, screen, locked);
-  const styleSeeds = Math.min(second, 60);
+  const styleSeeds = second;
   let styleEvals: CmCompEval[] = [];
   if (styleVariants.length) {
     onProgress?.({

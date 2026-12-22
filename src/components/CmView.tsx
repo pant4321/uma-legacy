@@ -192,7 +192,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
     if (!preset || !saved || restored.current) return;
     restored.current = true;
     const cfg = saved.config;
-    if (cfg.presetKey !== fingerprint(["team-screen-v8", preset])) return;
+    if (cfg.presetKey !== fingerprint(["team-screen-v9", preset])) return;
     setTier(cfg.tier);
     setLobbyFilter(cfg.lobbyFilter);
     setParfait(cfg.parfait);
@@ -221,7 +221,7 @@ export function CmView({ veterans, apiOrigin, rosterKey }: Props) {
 
   const [optHistory] = useState(() => new ResultHistory<CmOptimizeResult>(12, "cm-opt"));
   const [labHistory] = useState(() => new ResultHistory<CmCompEval>(40, "cm-lab"));
-  const presetKey = useMemo(() => fingerprint(["team-screen-v8", preset]), [preset]);
+  const presetKey = useMemo(() => fingerprint(["team-screen-v9", preset]), [preset]);
   const config: CmSnapshot = {
     cmId: preset?.meta.cmId ?? 0, presetKey, tier, lobbyFilter,
     parfait, locks, customOpponents, useCustomOpponents,
