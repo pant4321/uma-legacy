@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trio, styleScore, pairedP, pairedRound, screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, type VeteranLike } from "./cmOptimizer";
+import { trio, styleScore, pairedP, pairedRound, screeningPlan, finalists, promoteTeams, generateCmCandidateComps, refineDebuffers, buildTopPoolComps, buildStyleVariantsForTrios, type VeteranLike } from "./cmOptimizer";
 import { mergeCmCompEvals, type CmComp, cmGapMargin95, type CmCompEval, type CmScreenResult, type ScreenedCandidate } from "./cmTypes";
 
 function candidate(vetId: number, charaId = vetId, role: ScreenedCandidate["role"] = "ace"): ScreenedCandidate {
@@ -234,4 +234,41 @@ it("does not let style clones trigger early stopping of the top five distinct tr
   expect(result.complete.map((e) => e.id)).toEqual(
     expect.arrayContaining(["g1", "t2", "t3", "t4", "t5"]),
   );
+
 });
+
+it("buildTopPoolComps exhaustively pairs top aces and top supports without prior-scale bias", () => {
+  const mk = (id: number, ch: number, style: 1|2|3|4, role: ScreenedCandidate["role"], score: number): ScreenedCandidate =>
+    ({ ...candidate(id, ch, role), style, score });
+  const pool = screen(
+    [mk(1, 101, 2, "ace", 0.55), mk(2, 102, 2, "ace", 0.45), mk(3, 103, 1, "ace", 0.35), mk(4, 104, 4, "ace", 0.25)],
+    [mk(10, 201, 3, "debuffer", 0.50), mk(11, 202, 3, "debuffer", 0.48), mk(12, 203, 2, "debuffer", 0.25)],
+  );
+  const comps = buildTopPoolComps(pool, [], 5, 5);
+  expect(comps.some(c => c.vetIds.includes(1) && c.vetIds.includes(3) && c.vetIds.includes(10))).toBe(true);
+  expect(comps.some(c => c.vetIds.includes(1) && c.vetIds.includes(10) && c.vetIds.includes(11))).toBe(true);
+  // Solo-carry (1-ace + 2-support) is restricted to top 3 aces
+  expect(comps.some(c => c.vetIds.includes(4) && c.vetIds.includes(10) && c.vetIds.includes(11))).toBe(false);
+});
+
+it("buildStyleVariantsForTrios tests debuffer styles and multi-style aces while respecting style locks", () => {
+  const mk = (id: number, ch: number, style: 1|2|3|4, role: ScreenedCandidate["role"], score: number): ScreenedCandidate =>
+    ({ ...candidate(id, ch, role), style, score });
+  const pool = screen(
+    [mk(1, 101, 2, "ace", 0.5), mk(1, 101, 3, "ace", 0.45), mk(2, 102, 1, "ace", 0.4)],
+    [mk(10, 201, 3, "debuffer", 0.5)],
+  );
+  const baseEval: CmCompEval = {
+    id: "c_0", vetIds: [1, 2, 10], styles: [2, 1, 3],
+    races: 90, teamWins: 45, memberWins: [30, 15, 0],
+    memberTop3: [60, 40, 0], memberHpSurvived: [90, 60, 80],
+    memberFullSpurt: [90, 70, 80], memberUniqueProcs: [45, 55, 20],
+    winsByArchetype: {}, filteredPoolSize: 50, lowSampleWarning: false,
+  };
+  const variants = buildStyleVariantsForTrios([baseEval], pool, [{ vetId: 2, style: 1 }]);
+  expect(variants.length).toBe(4);
+  expect(variants.some(v => v.styles[2] === 4)).toBe(true);
+  expect(variants.some(v => v.styles[0] === 3 && v.styles[2] === 3)).toBe(true);
+  expect(variants.every(v => v.styles[1] === 1)).toBe(true);
+});
+
