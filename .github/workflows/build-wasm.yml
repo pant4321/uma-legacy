@@ -1,0 +1,81 @@
+name: Build WASM
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/uma-tt-sim-wasm/**"
+      - "rust/uma-race-simulator-wasm.patch"
+      - ".github/workflows/build-wasm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: build-wasm
+  cancel-in-progress: false
+
+env:
+  UMA_RACE_SIM_COMMIT: 96ee9f6a4df03e73921daddca88e68c1e690c19b
+  WASM_BINDGEN_VERSION: 0.2.130
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout uma-legacy
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            rust/uma-tt-sim-wasm/target
+          key: wasm-${{ runner.os }}-${{ env.WASM_BINDGEN_VERSION }}-${{ hashFiles('rust/uma-tt-sim-wasm/Cargo.toml', 'rust/uma-race-simulator-wasm.patch') }}
+          restore-keys: |
+            wasm-${{ runner.os }}-${{ env.WASM_BINDGEN_VERSION }}-
+
+      - name: Install wasm-bindgen-cli
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q "${WASM_BINDGEN_VERSION}"; then
+            cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}" --locked
+          fi
+
+      - name: Clone and patch uma-race-simulator
+        run: |
+          git clone https://github.com/kachi-dev/uma-race-simulator.git rust/uma-race-simulator
+          cd rust/uma-race-simulator
+          git checkout "${UMA_RACE_SIM_COMMIT}"
+          git apply ../uma-race-simulator-wasm.patch
+
+      - name: Build WASM artifacts
+        run: |
+          cd rust/uma-tt-sim-wasm
+          cargo build --release --target wasm32-unknown-unknown --lib
+          wasm-bindgen --target web --out-dir ../../public/wasm \
+            target/wasm32-unknown-unknown/release/uma_tt_sim_wasm.wasm
+
+      - name: Commit updated WASM and redeploy Pages
+        run: |
+          if git diff --quiet public/wasm; then
+            echo "public/wasm is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/wasm
+          git commit -m "chore(wasm): rebuild uma_tt_sim_wasm_bg.wasm"
+          git push origin main
+          gh workflow run ci.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

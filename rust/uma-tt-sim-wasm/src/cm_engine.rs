@@ -963,7 +963,7 @@ pub fn screen_candidates(
         let wr = wins as f64 / seeds as f64;
         let t3 = top3 as f64 / seeds as f64;
         let hp = hp_ok as f64 / seeds as f64;
-        let (gold_d, white_d, has_runaway) = support_info[&v.id];
+        let (gold_d, white_d, has_runaway, _) = support_info[&v.id];
         screened_aces.push(ScreenedCandidate {
             vet_id: v.id,
             chara_id: v.chara_id,
@@ -1004,7 +1004,7 @@ pub fn screen_candidates(
     // (for Front Spot Struggle / Position Keep synergy even when a Front underperforms solo).
     let mut front_helpers: Vec<(&Veteran, i32)> = Vec::new();
     for v in veterans {
-        let (_, _, has_runaway) = support_info[&v.id];
+        let (_, _, has_runaway, _) = support_info[&v.id];
         if has_runaway || support_vet_ids.contains(&v.id) {
             continue;
         }
@@ -1026,7 +1026,7 @@ pub fn screen_candidates(
         if !fh_charas.insert(fh.chara_id) {
             continue;
         }
-        let (gold_d, white_d, _) = support_info[&fh.id];
+        let (gold_d, white_d, _, _) = support_info[&fh.id];
         kept_supports.push(ScreenedCandidate {
             vet_id: fh.id,
             chara_id: fh.chara_id,
