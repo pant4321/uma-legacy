@@ -225,7 +225,7 @@ fn default_max_aces() -> usize {
     14
 }
 fn default_max_supports() -> usize {
-    8
+    12
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -390,15 +390,29 @@ fn analyze_support_skills(
     data: &GameData,
     course_ground: i32,
     course_dist_type: i32,
-) -> (usize, usize, bool) {
+) -> (usize, usize, bool, bool) {
     let mut gold_debuffs = 0usize;
     let mut white_debuffs = 0usize;
     let mut has_runaway = false;
+    // 564 Escapades (native 110071 / inherited 910071, or ability_type 37) can
+    // trigger random gold skills regardless of their normal course/distance gate.
+    let mut has_random_gold = v.skills.iter().any(|sk| sk.id == 110_071 || sk.id == 910_071);
+    if !has_random_gold {
+        for sk in &v.skills {
+            if let Some(sd) = data.skills.get(&sk.id) {
+                if sd.details.iter().any(|d| d.abilities.iter().any(|ab| ab.ability_type == 37)) {
+                    has_random_gold = true;
+                    break;
+                }
+            }
+        }
+    }
 
     for sk in &v.skills {
         let Some(sd) = data.skills.get(&sk.id) else {
             continue;
         };
+        let is_gold = sd.rarity >= 2 || sd.id < 200_000;
         let mut is_debuff = false;
         for d in &sd.details {
             let matches_course = skill_detail_matches_course(
@@ -414,21 +428,21 @@ fn analyze_support_skills(
                 if ab.ability_type != 0
                     && ab.target_type != 1
                     && ab.float_ability_value < 0
-                    && matches_course
+                    && (matches_course || (has_random_gold && is_gold))
                 {
                     is_debuff = true;
                 }
             }
         }
         if is_debuff {
-            if sd.rarity >= 2 || sd.id < 200_000 {
+            if is_gold {
                 gold_debuffs += 1;
             } else {
                 white_debuffs += 1;
             }
         }
     }
-    (gold_debuffs, white_debuffs, has_runaway)
+    (gold_debuffs, white_debuffs, has_runaway, has_random_gold)
 }
 
 fn vet_to_cm_horse(v: &Veteran, style: i32, team_id: i32, mood: i32) -> (HorseInput, i32) {
@@ -722,7 +736,7 @@ pub fn screen_candidates(
     let course_dist_type = course_distance_type(course_dist);
 
     // Analyze course-relevant support skills once per veteran.
-    let mut support_info: HashMap<i32, (usize, usize, bool)> = HashMap::new();
+    let mut support_info: HashMap<i32, (usize, usize, bool, bool)> = HashMap::new();
     for v in veterans {
         support_info.insert(
             v.id,
@@ -738,7 +752,7 @@ pub fn screen_candidates(
 
     for v in veterans {
         let is_locked = locked_map.contains_key(&v.id);
-        let (gold_d, white_d, has_runaway) = support_info[&v.id];
+        let (gold_d, white_d, has_runaway, has_random_gold) = support_info[&v.id];
         let is_debuff = gold_d >= 1 || white_d >= 2;
         if !has_runaway && !is_debuff {
             continue;
@@ -763,6 +777,7 @@ pub fn screen_candidates(
         let support_score = (gold_d as f64) * 3.0
             + (white_d as f64)
             + if has_runaway { 2.5 } else { 0.0 }
+            + if has_random_gold && gold_d >= 1 { 2.5 } else { 0.0 }
             + (v.wit as f64) / 2000.0;
 
         support_vet_ids.insert(v.id);
@@ -792,7 +807,7 @@ pub fn screen_candidates(
     let mut sup_chara_count: HashMap<i32, usize> = HashMap::new();
     for s in supports {
         let cnt = sup_chara_count.entry(s.chara_id).or_insert(0);
-        if s.locked || (*cnt < 2 && kept_supports.len() < opts.max_supports) {
+        if s.locked || (*cnt < 3 && kept_supports.len() < opts.max_supports) {
             *cnt += 1;
             kept_supports.push(s);
         }

@@ -181,21 +181,27 @@ export function generateCmCandidateComps(
     }
   }
 
-  // 40 matched comparisons. Rotate distinct support pairs before repeat builds.
+  // 40 matched comparisons. Rotate distinct support character pairs first, then
+  // allow alternate builds of the same debuffer character (e.g. 564 Escapades vs white-spam).
   const chars = new Map(supports.map(s => [s.vetId, s.charaId]));
   const matched = bestBuilds.map((ace, index) => {
     const seen = new Set<string>();
-    const options = scored.filter(e => {
-      if (e.aceIds.length !== 1 || e.aceIds[0] !== ace.vetId) return false;
+    const primary: typeof scored = [];
+    const alts: typeof scored = [];
+    for (const e of scored) {
+      if (e.aceIds.length !== 1 || e.aceIds[0] !== ace.vetId) continue;
       const key = e.comp.vetIds.filter(id => id !== ace.vetId).map(id => chars.get(id)).sort().join();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    // Always test the strongest pair, stagger the rest across builds.
-    const rest = options.splice(1);
-    const offset = Math.floor(index / 2) % Math.max(1, rest.length);
-    return options.concat(rest.slice(offset), rest.slice(0, offset));
+      if (!seen.has(key)) {
+        seen.add(key);
+        primary.push(e);
+      } else {
+        alts.push(e);
+      }
+    }
+    // Always test the strongest pair first, stagger remaining distinct pairs, then alternate builds.
+    const head = primary.splice(0, 1);
+    const offset = Math.floor(index / 2) % Math.max(1, primary.length);
+    return head.concat(primary.slice(offset), primary.slice(0, offset), alts);
   });
   rotate(matched, Math.floor(maxComps / 2));
   // 24 strongest remaining teams, comparing priors within each role family.
@@ -496,7 +502,7 @@ export async function runCmOptimize(
 
   const seedBases = [500_000, 610_000, 620_000, CM_VALIDATION_SEED];
   const plan = screeningPlan(veterans, preset.meta.courseLabel ?? "", locked);
-  const options = { ...baseOpts, seedBase: seedBases[0], maxAces: Math.max(72, veterans.length), maxSupports: 8 };
+  const options = { ...baseOpts, seedBase: seedBases[0], maxAces: Math.max(72, veterans.length), maxSupports: 12 };
   let roster = veterans;
   let screenSeeds: number = cmScreen;
   if (plan.prune) {
